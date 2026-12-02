@@ -28,6 +28,7 @@ from core.video import (
     to_grayscale,
     validate_roi,
 )
+from experiments.evaluation import SCENARIO_IDS, run_experiments
 from visualization.overlays import (
     dense_flow_hsv,
     draw_dense_vectors,
@@ -107,7 +108,32 @@ def main(argv: list[str] | None = None) -> int:
         default=HSV_MAGNITUDE_SCALE,
         help="Amplitude (px) correspondant à la luminosité HSV maximale",
     )
+    parser.add_argument(
+        "--experiment",
+        choices=(*SCENARIO_IDS, "all"),
+        help="Exécuter un scénario scientifique reproductible",
+    )
+    parser.add_argument("--seed", type=int, default=17, help="Graine synthétique")
     args = parser.parse_args(argv)
+    if args.experiment:
+        if args.video or args.roi or args.algorithm or args.full_analysis:
+            parser.error("--experiment ne peut pas être combiné aux options vidéo.")
+        destination = args.output_dir or Path("outputs/metrics/experiments")
+        try:
+            rows = run_experiments(args.experiment, destination, args.seed)
+        except (ValueError, FileExistsError, OSError, VideoError) as exc:
+            parser.error(str(exc))
+        for row in rows:
+            label = f"{row['experiment_id']}/{row['variant']} — {row['algorithm']}"
+            if row["qualitative_only"]:
+                print(f"{label} : observation qualitative uniquement")
+            else:
+                error = row["mean_endpoint_error"]
+                rate = 100 * row["tracking_success_rate"]
+                error_text = f"{error:.3f}" if error is not None else "NA"
+                print(f"{label} : suivi {rate:.1f} %, EPE {error_text} px")
+        print(f"Résultats enregistrés : {destination}")
+        return 0
     if not args.video:
         parser.print_help()
         return 0

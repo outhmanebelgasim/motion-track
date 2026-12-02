@@ -10,7 +10,7 @@ Deux modes sont prévus : l'analyse d'une vidéo locale et un laboratoire d'exp�
 
 ## État du projet
 
-Phase 04 : analyse incrémentale d'une vidéo entière, propagation indépendante des ROI, trajectoires et mesures cinématiques pour Lucas–Kanade et Farnebäck. L'interface PySide6 et le laboratoire scientifique complet ne sont pas encore implémentés.
+Phase 05 : laboratoire scientifique reproductible avec vidéos synthétiques, vérité terrain des objets rigides, six scénarios contrôlés et comparaison des méthodes. L'interface PySide6 et les graphiques scientifiques avancés restent à réaliser.
 
 ## Installation (Fedora Linux)
 
@@ -44,8 +44,22 @@ Sans `--roi`, une fenêtre OpenCV permet de tracer un rectangle sur la première
 
 Avec `--full-analysis`, toutes les images sont traitées une à une. Chaque méthode possède sa propre trajectoire et sa propre ROI. Le programme rapporte position, vitesses, distance parcourue, déplacement global, échecs et taux de suivi ; le dossier de sortie reçoit une image finale annotée par méthode. La vitesse utilise la cadence de la vidéo source et reste indisponible si celle-ci est invalide. Une perte de suivi arrête la trajectoire de la méthode concernée : aucune distance n'est ajoutée pendant les intervalles inconnus.
 
+## Laboratoire scientifique
+
+```bash
+.venv/bin/python main.py --experiment reference --headless --seed 17 --output-dir outputs/metrics/essai_reference
+.venv/bin/python main.py --experiment displacement --headless --seed 17 --output-dir outputs/metrics/essai_deplacement
+.venv/bin/python main.py --experiment illumination --headless --seed 17 --output-dir outputs/metrics/essai_lumiere
+.venv/bin/python main.py --experiment rigidity --headless --seed 17 --output-dir outputs/metrics/essai_rigidite
+.venv/bin/python main.py --experiment stationary --headless --seed 17 --output-dir outputs/metrics/essai_immobile
+.venv/bin/python main.py --experiment variable-speed --headless --seed 17 --output-dir outputs/metrics/essai_vitesse
+.venv/bin/python main.py --experiment all --headless --seed 17 --output-dir outputs/metrics/essai_complet
+```
+
+Chaque scénario crée ses vidéos MJPG, paramètres JSON, mesures CSV et vues essentielles. Le fichier `comparison_summary.csv` regroupe les six scénarios avec `all`. Les objets déformables n'ont pas de vérité terrain de translation rigide ni de classement quantitatif. `NA` indique une valeur indisponible. Choisir un nouveau dossier à chaque exécution : les sorties existantes ne sont pas écrasées. La méthode et les résultats de référence sont détaillés dans [docs/experiments.md](docs/experiments.md).
+
 ## Organisation
 
-`core/` contient la lecture vidéo et contiendra l'analyse, `visualization/` les rendus, `experiments/` le laboratoire et `gui/` l'interface PySide6. `data/` recevra les vidéos sources et `outputs/` les résultats. La méthode et le plan expérimental sont dans `docs/`.
+`core/` contient la lecture et l'analyse vidéo, `visualization/` les rendus, `experiments/` le laboratoire et `gui/` accueillera l'interface PySide6. `data/` reçoit les vidéos sources et `outputs/` les résultats. La méthode et les résultats expérimentaux sont dans `docs/`.
 
 Licence MIT : voir [LICENSE](LICENSE).
