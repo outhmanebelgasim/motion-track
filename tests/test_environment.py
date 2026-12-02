@@ -13,5 +13,5 @@ def test_required_dependency_imports(module: str) -> None:
 
 
 def test_entry_point(capsys: pytest.CaptureFixture[str]) -> None:
-    main()
+    assert main([]) == 0
     assert "MotionTrack" in capsys.readouterr().out

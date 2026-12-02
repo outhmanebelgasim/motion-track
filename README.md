@@ -10,7 +10,7 @@ Deux modes sont prévus : l'analyse d'une vidéo locale et un laboratoire d'exp�
 
 ## État du projet
 
-Phase 01 : structure du dépôt, environnement et vérifications initiales. L'analyse de mouvement et l'interface ne sont pas encore implémentées.
+Phase 02 : lecture et validation des vidéos locales, extraction des métadonnées, préparation des images et sélection d'une région d'intérêt (ROI). L'analyse du mouvement et l'interface PySide6 ne sont pas encore implémentées.
 
 ## Installation (Fedora Linux)
 
@@ -19,15 +19,25 @@ Python 3.14 et un environnement virtuel `.venv` sont utilisés ici. Depuis la ra
 ```bash
 python3 -m venv .venv  # uniquement si .venv n'existe pas
 .venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python main.py
+.venv/bin/python main.py --help
 .venv/bin/python -m pytest
 .venv/bin/python -m ruff check .
 ```
 
 Sous Fedora, l'import de PySide6 peut nécessiter les bibliothèques système X11/XCB, même sans ouvrir de fenêtre.
 
+## Démonstration vidéo
+
+```bash
+.venv/bin/python main.py --video data/real/sample.mp4
+.venv/bin/python main.py --video data/real/sample.mp4 --roi 100 120 150 100
+.venv/bin/python main.py --video data/real/sample.mp4 --roi 100 120 150 100 --headless
+```
+
+Sans `--roi`, une fenêtre OpenCV permet de tracer un rectangle sur la première image (Entrée ou Espace pour valider, Échap pour annuler). La fenêtre nécessite un affichage et un backend OpenCV compatibles. Avec `--headless`, `--roi X Y LARGEUR HAUTEUR` est obligatoire. Les coordonnées sont toujours exprimées dans l'image originale ; un éventuel redimensionnement sert uniquement à l'affichage. Les métadonnées manquantes, notamment le FPS, sont affichées comme indisponibles.
+
 ## Organisation
 
-`core/` contiendra le traitement vidéo et l'analyse, `visualization/` les rendus, `experiments/` le laboratoire et `gui/` l'interface PySide6. `data/` recevra les vidéos sources et `outputs/` les résultats. La méthode et le plan expérimental sont dans `docs/`.
+`core/` contient la lecture vidéo et contiendra l'analyse, `visualization/` les rendus, `experiments/` le laboratoire et `gui/` l'interface PySide6. `data/` recevra les vidéos sources et `outputs/` les résultats. La méthode et le plan expérimental sont dans `docs/`.
 
 Licence MIT : voir [LICENSE](LICENSE).
