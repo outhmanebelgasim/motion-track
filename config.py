@@ -38,3 +38,29 @@ HSV_MAGNITUDE_SCALE = 5.0  # Pixels mapped to maximum brightness.
 # Dense tracking checks a central ROI patch against the next frame.
 DENSE_ROI_INSET_FRACTION = 0.1
 DENSE_MAX_MEAN_ABS_DIFFERENCE = 30.0  # Intensity levels (uint8).
+
+
+def algorithm_parameters() -> dict[str, object]:
+    """Snapshot fixed CV parameters for reproducible exports."""
+    names = (
+        "FEATURE_MAX_CORNERS",
+        "FEATURE_QUALITY_LEVEL",
+        "FEATURE_MIN_DISTANCE",
+        "FEATURE_BLOCK_SIZE",
+        "LK_WINDOW_SIZE",
+        "LK_MAX_LEVEL",
+        "LK_CRITERIA",
+        "LK_FORWARD_BACKWARD",
+        "LK_FB_THRESHOLD",
+        "MIN_VALID_VECTORS",
+        "FB_PYR_SCALE",
+        "FB_LEVELS",
+        "FB_WINDOW_SIZE",
+        "FB_ITERATIONS",
+        "FB_POLY_N",
+        "FB_POLY_SIGMA",
+        "FB_FLAGS",
+        "DENSE_ROI_INSET_FRACTION",
+        "DENSE_MAX_MEAN_ABS_DIFFERENCE",
+    )
+    return {name: globals()[name] for name in names}

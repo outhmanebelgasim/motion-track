@@ -1,6 +1,5 @@
 """Aligned rigid-motion metrics and controlled experiment execution."""
 
-import csv
 import json
 import math
 import time
@@ -14,6 +13,7 @@ import config
 from core.motion_analysis import AnalysisResult
 from core.optical_flow import calculate_farneback, detect_features, track_lucas_kanade
 from core.pipeline import analyze_video
+from core.results_io import write_csv, write_json
 from core.video import ROI, VideoReader, create_roi_mask, to_grayscale
 from experiments.generator import (
     GeneratedVideo,
@@ -57,12 +57,20 @@ class EvaluationMetrics:
     analysis_status: str
 
 
-def evaluate_result(
-    ground_truth: list[GroundTruthRow],
-    result: AnalysisResult,
-    processing_time: float | None = None,
-) -> EvaluationMetrics:
-    """Compare same-index global translations and positions, excluding gaps."""
+@dataclass(frozen=True)
+class ErrorSample:
+    frame_index: int
+    timestamp: float
+    position_error: float | None
+    endpoint_error: float | None
+    speed_error: float | None
+    tracking_status: str
+
+
+def aligned_error_series(
+    ground_truth: list[GroundTruthRow], result: AnalysisResult
+) -> list[ErrorSample]:
+    """Keep one aligned sample per expected interval, including failures."""
     if len(ground_truth) < 2:
         raise ValueError("At least two ground-truth frames are required.")
     truth = {row.frame_index: row for row in ground_truth}
@@ -71,57 +79,61 @@ def evaluate_result(
         raise ValueError("Duplicate frame indices are not allowed.")
     if set(truth) != set(range(len(ground_truth))):
         raise ValueError("Ground truth must cover consecutive frames from zero.")
+    samples = []
+    for index in range(1, len(ground_truth)):
+        gt = truth[index]
+        estimated = estimates.get(index)
+        valid = (
+            estimated is not None
+            and estimated.status == "ok"
+            and estimated.center is not None
+            and estimated.dx is not None
+            and estimated.dy is not None
+            and all(
+                math.isfinite(value)
+                for value in (*estimated.center, estimated.dx, estimated.dy)
+            )
+        )
+        samples.append(
+            ErrorSample(
+                index,
+                gt.timestamp,
+                math.dist((gt.center_x, gt.center_y), estimated.center)
+                if valid
+                else None,
+                math.hypot(estimated.dx - gt.dx, estimated.dy - gt.dy)
+                if valid
+                else None,
+                abs(estimated.speed - gt.speed)
+                if valid
+                and estimated.speed is not None
+                and gt.speed is not None
+                and math.isfinite(estimated.speed)
+                else None,
+                estimated.status if estimated is not None else "missing",
+            )
+        )
+    return samples
+
+
+def evaluate_result(
+    ground_truth: list[GroundTruthRow],
+    result: AnalysisResult,
+    processing_time: float | None = None,
+) -> EvaluationMetrics:
+    """Compare same-index global translations and positions, excluding gaps."""
+    series = aligned_error_series(ground_truth, result)
     if processing_time is not None and (
         not math.isfinite(processing_time) or processing_time <= 0
     ):
         raise ValueError("Processing time must be finite and positive.")
 
-    expected = len(ground_truth) - 1
-    valid = [
-        (truth[index], estimates[index])
-        for index in range(1, len(ground_truth))
-        if index in estimates
-        and estimates[index].status == "ok"
-        and estimates[index].center is not None
-        and estimates[index].dx is not None
-        and estimates[index].dy is not None
-        and all(
-            math.isfinite(value)
-            for value in (
-                *estimates[index].center,
-                estimates[index].dx,
-                estimates[index].dy,
-            )
-        )
-    ]
-    position_errors = [
-        math.dist((gt.center_x, gt.center_y), estimated.center)
-        for gt, estimated in valid
-    ]
-    endpoint_errors = [
-        math.hypot(estimated.dx - gt.dx, estimated.dy - gt.dy)
-        for gt, estimated in valid
-    ]
-    speed_errors = [
-        abs(estimated.speed - gt.speed)
-        for gt, estimated in valid
-        if estimated.speed is not None
-        and gt.speed is not None
-        and math.isfinite(estimated.speed)
-    ]
-    final_estimate = estimates.get(expected)
-    final_error = (
-        math.dist(
-            (ground_truth[-1].center_x, ground_truth[-1].center_y),
-            final_estimate.center,
-        )
-        if final_estimate is not None
-        and final_estimate.status == "ok"
-        and final_estimate.center is not None
-        and all(math.isfinite(value) for value in final_estimate.center)
-        else None
-    )
-    count = len(valid)
+    expected = len(series)
+    position_errors = [s.position_error for s in series if s.position_error is not None]
+    endpoint_errors = [s.endpoint_error for s in series if s.endpoint_error is not None]
+    speed_errors = [s.speed_error for s in series if s.speed_error is not None]
+    final_error = series[-1].position_error
+    count = len(position_errors)
     return EvaluationMetrics(
         expected_intervals=expected,
         valid_measurements=count,
@@ -176,31 +188,6 @@ def _variants(name: str, seed: int) -> list[tuple[str, SyntheticConfig]]:
     raise ValueError(f"Unknown experiment: {name}")
 
 
-def _algorithm_parameters() -> dict[str, object]:
-    names = (
-        "FEATURE_MAX_CORNERS",
-        "FEATURE_QUALITY_LEVEL",
-        "FEATURE_MIN_DISTANCE",
-        "FEATURE_BLOCK_SIZE",
-        "LK_WINDOW_SIZE",
-        "LK_MAX_LEVEL",
-        "LK_CRITERIA",
-        "LK_FORWARD_BACKWARD",
-        "LK_FB_THRESHOLD",
-        "MIN_VALID_VECTORS",
-        "FB_PYR_SCALE",
-        "FB_LEVELS",
-        "FB_WINDOW_SIZE",
-        "FB_ITERATIONS",
-        "FB_POLY_N",
-        "FB_POLY_SIGMA",
-        "FB_FLAGS",
-        "DENSE_ROI_INSET_FRACTION",
-        "DENSE_MAX_MEAN_ABS_DIFFERENCE",
-    )
-    return {name: getattr(config, name) for name in names}
-
-
 def _save_image(path: Path, image: np.ndarray) -> None:
     if path.exists():
         raise FileExistsError(path)
@@ -250,33 +237,31 @@ def _save_speed_comparison(
         name: {row.frame_index: row for row in result.measurements}
         for name, result in results.items()
     }
-    with path.open("w", newline="", encoding="utf-8") as stream:
-        writer = csv.writer(stream)
-        writer.writerow(
-            (
-                "frame_index",
-                "timestamp",
-                "ground_truth_speed",
-                "lucas_kanade_speed",
-                "farneback_speed",
-            )
+    fields = (
+        "frame_index",
+        "timestamp",
+        "ground_truth_speed",
+        "lucas_kanade_speed",
+        "farneback_speed",
+    )
+    rows = []
+    for row in ground_truth:
+        lk = by_algorithm["lucas-kanade"].get(row.frame_index)
+        fb = by_algorithm["farneback"].get(row.frame_index)
+        rows.append(
+            {
+                "frame_index": row.frame_index,
+                "timestamp": row.timestamp,
+                "ground_truth_speed": row.speed,
+                "lucas_kanade_speed": lk.speed if lk else None,
+                "farneback_speed": fb.speed if fb else None,
+            }
         )
-        for row in ground_truth:
-            lk = by_algorithm["lucas-kanade"].get(row.frame_index)
-            fb = by_algorithm["farneback"].get(row.frame_index)
-            writer.writerow(
-                (
-                    row.frame_index,
-                    row.timestamp,
-                    row.speed if row.speed is not None else "NA",
-                    lk.speed if lk and lk.speed is not None else "NA",
-                    fb.speed if fb and fb.speed is not None else "NA",
-                )
-            )
+    write_csv(path, fields, rows)
 
 
 def run_experiments(
-    name: str, output_root: str | Path, seed: int = 17
+    name: str, output_root: str | Path, seed: int = 17, *, full_export: bool = False
 ) -> list[dict[str, object]]:
     """Run selected scenarios, saving videos, GT, metrics, and small figures."""
     selected = list(SCENARIO_IDS) if name == "all" else [name]
@@ -295,11 +280,12 @@ def run_experiments(
     for scenario in selected:
         scenario_dir = root / SCENARIO_IDS[scenario]
         scenario_dir.mkdir()
-        with (scenario_dir / "algorithm_parameters.json").open(
-            "w", encoding="utf-8"
-        ) as stream:
-            json.dump(_algorithm_parameters(), stream, indent=2)
+        write_json(
+            scenario_dir / "algorithm_parameters.json", config.algorithm_parameters()
+        )
         rows = []
+        last_generated = None
+        last_results = None
         for variant, settings in _variants(scenario, seed):
             variant_dir = scenario_dir / variant
             generated = generate_video(settings, variant_dir)
@@ -318,6 +304,7 @@ def run_experiments(
                 result = analyze_video(generated.path, roi, algorithm)
                 elapsed[algorithm] = time.perf_counter() - start
                 results[algorithm] = result[algorithm]
+            last_generated, last_results = generated, results
             _save_visualizations(
                 generated,
                 results,
@@ -330,12 +317,15 @@ def run_experiments(
                     generated.ground_truth,
                     results,
                 )
+            evaluations = {}
             for algorithm, result in results.items():
                 metrics = (
                     evaluate_result(generated.ground_truth, result, elapsed[algorithm])
                     if generated.ground_truth is not None
                     else None
                 )
+                if metrics is not None:
+                    evaluations[algorithm] = metrics
                 row = {
                     "experiment_id": SCENARIO_IDS[scenario],
                     "variant": variant,
@@ -354,7 +344,67 @@ def run_experiments(
                 if metrics is None:
                     row["analysis_status"] = result.status
                 rows.append(row)
+            if full_export:
+                from visualization.exports import export_analysis
+
+                export_analysis(
+                    generated.path,
+                    roi,
+                    results,
+                    variant_dir / "analysis_export",
+                    figures=True,
+                    csv=True,
+                    json_summary=True,
+                    videos=True,
+                    ground_truth=generated.ground_truth,
+                    evaluations=evaluations,
+                    source_type="synthetic",
+                )
         _write_summary(scenario_dir / "summary.csv", rows)
+        if full_export:
+            from visualization.exports import save_figure
+            from visualization.plots import (
+                plot_displacement_error,
+                plot_illumination_performance,
+                plot_processing_time,
+                plot_rigidity_fields,
+                plot_speed,
+                plot_tracking_success,
+                plot_trajectory,
+            )
+
+            comparison = scenario_dir / "comparison_figures"
+            comparison.mkdir()
+            plots = {"processing_time.png": plot_processing_time(rows)}
+            if scenario == "displacement":
+                plots["displacement_error.png"] = plot_displacement_error(rows)
+                plots["tracking_success.png"] = plot_tracking_success(rows)
+            elif scenario == "illumination":
+                plots["illumination_tracking.png"] = plot_illumination_performance(rows)
+            elif scenario == "rigidity":
+                rigid = scenario_dir / "rigid" / "figures" / "dense_hsv.png"
+                deformable = scenario_dir / "deformable" / "figures" / "dense_hsv.png"
+                plots["rigidity_fields.png"] = plot_rigidity_fields(
+                    str(rigid), str(deformable)
+                )
+                rigid_vectors = scenario_dir / "rigid" / "figures" / "dense_vectors.png"
+                deformable_vectors = (
+                    scenario_dir / "deformable" / "figures" / "dense_vectors.png"
+                )
+                plots["rigidity_vectors.png"] = plot_rigidity_fields(
+                    str(rigid_vectors),
+                    str(deformable_vectors),
+                    "Vecteurs de mouvement — comparaison qualitative",
+                )
+            else:
+                plots["trajectory.png"] = plot_trajectory(
+                    last_results, last_generated.ground_truth
+                )
+                plots["speed.png"] = plot_speed(
+                    last_results, last_generated.ground_truth
+                )
+            for filename, figure in plots.items():
+                save_figure(figure, comparison / filename)
         if scenario == "rigidity":
             with (scenario_dir / "qualitative_notes.md").open(
                 "w", encoding="utf-8"
@@ -374,12 +424,4 @@ def run_experiments(
 
 
 def _write_summary(path: Path, rows: list[dict[str, object]]) -> None:
-    if path.exists():
-        raise FileExistsError(path)
-    with path.open("w", newline="", encoding="utf-8") as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
-        writer.writeheader()
-        for row in rows:
-            writer.writerow(
-                {key: "NA" if value is None else value for key, value in row.items()}
-            )
+    write_csv(path, list(rows[0]), rows)

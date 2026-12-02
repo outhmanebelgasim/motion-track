@@ -1,7 +1,5 @@
 """Reproducible single-object videos and exact rigid-motion ground truth."""
 
-import csv
-import json
 import math
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -10,6 +8,7 @@ import cv2
 import numpy as np
 
 from core.motion_analysis import displacement_magnitude, movement_direction
+from core.results_io import write_csv, write_json
 from core.video import ROI, VideoReader
 
 
@@ -188,16 +187,13 @@ def _write_ground_truth(path: Path, rows: list[GroundTruthRow]) -> None:
         "roi_width",
         "roi_height",
     )
-    with path.open("w", newline="", encoding="utf-8") as stream:
-        writer = csv.DictWriter(stream, fieldnames=fields)
-        writer.writeheader()
-        for row in rows:
-            values = asdict(row)
-            roi = values.pop("roi")
-            values.update({f"roi_{key}": value for key, value in roi.items()})
-            writer.writerow(
-                {key: "NA" if value is None else value for key, value in values.items()}
-            )
+    flattened = []
+    for row in rows:
+        values = asdict(row)
+        roi = values.pop("roi")
+        values.update({f"roi_{key}": value for key, value in roi.items()})
+        flattened.append(values)
+    write_csv(path, fields, flattened)
 
 
 def generate_video(config: SyntheticConfig, directory: str | Path) -> GeneratedVideo:
@@ -282,8 +278,7 @@ def generate_video(config: SyntheticConfig, directory: str | Path) -> GeneratedV
             ),
         }
     )
-    with parameters_path.open("w", encoding="utf-8") as stream:
-        json.dump(parameters, stream, indent=2, ensure_ascii=False)
+    write_json(parameters_path, parameters)
     if ground_truth is not None:
         _write_ground_truth(ground_truth_path, ground_truth)
     return GeneratedVideo(

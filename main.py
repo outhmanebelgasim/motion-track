@@ -29,6 +29,7 @@ from core.video import (
     validate_roi,
 )
 from experiments.evaluation import SCENARIO_IDS, run_experiments
+from visualization.exports import export_analysis
 from visualization.overlays import (
     dense_flow_hsv,
     draw_dense_vectors,
@@ -114,13 +115,43 @@ def main(argv: list[str] | None = None) -> int:
         help="Exécuter un scénario scientifique reproductible",
     )
     parser.add_argument("--seed", type=int, default=17, help="Graine synthétique")
+    parser.add_argument(
+        "--export-figures", action="store_true", help="Exporter les figures"
+    )
+    parser.add_argument(
+        "--export-csv", action="store_true", help="Exporter les mesures CSV"
+    )
+    parser.add_argument(
+        "--export-json", action="store_true", help="Exporter le résumé JSON"
+    )
+    parser.add_argument(
+        "--export-video", action="store_true", help="Exporter les vidéos annotées"
+    )
+    parser.add_argument(
+        "--export-all", action="store_true", help="Exporter tous les résultats"
+    )
     args = parser.parse_args(argv)
+    export_requested = any(
+        (
+            args.export_figures,
+            args.export_csv,
+            args.export_json,
+            args.export_video,
+            args.export_all,
+        )
+    )
     if args.experiment:
         if args.video or args.roi or args.algorithm or args.full_analysis:
             parser.error("--experiment ne peut pas être combiné aux options vidéo.")
         destination = args.output_dir or Path("outputs/metrics/experiments")
+        if export_requested and not args.export_all:
+            parser.error(
+                "Les expériences utilisent --export-all pour l'export complet."
+            )
         try:
-            rows = run_experiments(args.experiment, destination, args.seed)
+            rows = run_experiments(
+                args.experiment, destination, args.seed, full_export=args.export_all
+            )
         except (ValueError, FileExistsError, OSError, VideoError) as exc:
             parser.error(str(exc))
         for row in rows:
@@ -139,6 +170,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     try:
+        if export_requested and (not args.full_analysis or args.output_dir is None):
+            raise ValueError("Les exports nécessitent --full-analysis et --output-dir.")
         if args.output_dir and not (args.algorithm or args.full_analysis):
             raise ValueError("--output-dir nécessite --algorithm ou --full-analysis.")
         if not math.isfinite(args.magnitude_scale) or args.magnitude_scale <= 0:
@@ -183,6 +216,20 @@ def main(argv: list[str] | None = None) -> int:
                     images[f"trajectory_{result.algorithm}.png"] = (
                         draw_trajectory_overlay(result)
                     )
+                if export_requested:
+                    generated = export_analysis(
+                        args.video,
+                        roi,
+                        results,
+                        args.output_dir,
+                        figures=args.export_figures or args.export_all,
+                        csv=args.export_csv or args.export_all,
+                        json_summary=args.export_json or args.export_all,
+                        videos=args.export_video or args.export_all,
+                    )
+                    for name in generated:
+                        print(f"Fichier exporté : {args.output_dir / name}")
+                    return 0
                 if args.output_dir:
                     args.output_dir.mkdir(parents=True, exist_ok=True)
                     destinations = {name: args.output_dir / name for name in images}

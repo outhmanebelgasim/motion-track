@@ -138,15 +138,90 @@ def draw_trajectory_overlay(result: AnalysisResult) -> np.ndarray:
         f"Vitesse: {speed}",
         f"Direction: {direction}",
     )
-    for row, label in enumerate(lines):
+    _draw_labels(canvas, lines)
+    return canvas
+
+
+def _draw_labels(canvas: np.ndarray, lines: tuple[str, ...]) -> None:
+    """Keep status text inside the original video frame dimensions."""
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    widest = max(cv2.getTextSize(line, font, 0.35, 1)[0][0] for line in lines)
+    scale = min(
+        0.35,
+        0.35 * (canvas.shape[1] - 8) / max(widest + 2, 1),
+        0.35 * (canvas.shape[0] - 4) / (12 * len(lines)),
+    )
+    if scale <= 0:
+        return
+    line_step = 12 * scale / 0.35
+    for row, label in enumerate(lines, start=1):
         cv2.putText(
             canvas,
             label,
-            (4, 12 + row * 12),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.35,
+            (4, round(row * line_step)),
+            font,
+            scale,
             (255, 255, 255),
             1,
             cv2.LINE_AA,
         )
+
+
+def draw_analysis_frame(
+    frame: np.ndarray,
+    result: AnalysisResult,
+    frame_index: int,
+    initial_roi: ROI,
+) -> np.ndarray:
+    """Annotate one original-size frame with valid state and trajectory only."""
+    if frame_index < 0 or frame_index >= len(result.measurements):
+        raise ValueError("Frame index is outside the analysis result.")
+    canvas = _color_copy(frame)
+    measurement = result.measurements[frame_index]
+    previous = None
+    for center in result.trajectory[: frame_index + 1]:
+        if center is None:
+            previous = None
+            continue
+        pixel = (round(center[0]), round(center[1]))
+        if previous is not None:
+            cv2.line(canvas, previous, pixel, (0, 255, 255), 2)
+        previous = pixel
+    if measurement.center is not None and measurement.status in ("initial", "ok"):
+        initial_center = result.initial_position
+        x = initial_roi.x + round(measurement.center[0] - initial_center[0])
+        y = initial_roi.y + round(measurement.center[1] - initial_center[1])
+        cv2.rectangle(
+            canvas,
+            (x, y),
+            (x + initial_roi.width - 1, y + initial_roi.height - 1),
+            (0, 255, 0),
+            2,
+        )
+        cv2.circle(
+            canvas,
+            (round(measurement.center[0]), round(measurement.center[1])),
+            4,
+            (0, 0, 255),
+            -1,
+        )
+    speed = (
+        f"{measurement.speed:.2f} px/s"
+        if measurement.speed is not None
+        else "indisponible"
+    )
+    direction = (
+        f"{measurement.direction:.1f} deg"
+        if measurement.direction is not None
+        else "indisponible"
+    )
+    _draw_labels(
+        canvas,
+        (
+            f"{result.algorithm} | image {frame_index}",
+            f"Statut: {measurement.status}",
+            f"Vitesse: {speed}",
+            f"Direction: {direction}",
+        ),
+    )
     return canvas
