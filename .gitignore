@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+data/real/*
+data/synthetic/*
+outputs/videos/*
+outputs/figures/*
+outputs/metrics/*
+!data/real/.gitkeep
+!data/synthetic/.gitkeep
+!outputs/videos/.gitkeep
+!outputs/figures/.gitkeep
+!outputs/metrics/.gitkeep
