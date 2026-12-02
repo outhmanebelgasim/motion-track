@@ -4,6 +4,7 @@ import cv2
 import numpy as np
 
 import config
+from core.motion_analysis import AnalysisResult
 from core.optical_flow import extract_flow_vectors
 from core.video import ROI, create_roi_mask, validate_frame
 
@@ -94,3 +95,58 @@ def dense_flow_hsv(flow: np.ndarray, magnitude_scale: float) -> np.ndarray:
     hsv[..., 1] = 255
     hsv[..., 2] = np.clip(magnitude * (255 / magnitude_scale), 0, 255).astype(np.uint8)
     return cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
+
+
+def draw_trajectory_overlay(result: AnalysisResult) -> np.ndarray:
+    """Annotate the final frame without joining unavailable trajectory positions."""
+    canvas = _color_copy(result.last_frame)
+    previous = None
+    for position in result.trajectory:
+        if position is None:
+            previous = None
+            continue
+        pixel = tuple(round(value) for value in position)
+        if previous is not None:
+            cv2.line(canvas, previous, pixel, (0, 255, 255), 2)
+        previous = pixel
+    if result.final_roi is not None and result.final_position is not None:
+        roi = result.final_roi
+        cv2.rectangle(
+            canvas,
+            (roi.x, roi.y),
+            (roi.x + roi.width - 1, roi.y + roi.height - 1),
+            (0, 255, 0),
+            2,
+        )
+        cv2.circle(
+            canvas,
+            tuple(round(value) for value in result.final_position),
+            4,
+            (0, 0, 255),
+            -1,
+        )
+    current = result.measurements[-1]
+    speed = f"{current.speed:.2f} px/s" if current.speed is not None else "indisponible"
+    direction = (
+        f"{current.direction:.1f} deg"
+        if current.direction is not None
+        else "indisponible"
+    )
+    lines = (
+        f"{result.algorithm} | image {result.processed_frames - 1}",
+        f"Statut: {result.status}",
+        f"Vitesse: {speed}",
+        f"Direction: {direction}",
+    )
+    for row, label in enumerate(lines):
+        cv2.putText(
+            canvas,
+            label,
+            (4, 12 + row * 12),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.35,
+            (255, 255, 255),
+            1,
+            cv2.LINE_AA,
+        )
+    return canvas

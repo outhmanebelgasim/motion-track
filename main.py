@@ -7,6 +7,7 @@ from pathlib import Path
 import cv2
 
 from config import HSV_MAGNITUDE_SCALE
+from core.motion_analysis import AnalysisResult
 from core.optical_flow import (
     TranslationResult,
     calculate_farneback,
@@ -15,6 +16,7 @@ from core.optical_flow import (
     extract_flow_vectors,
     track_lucas_kanade,
 )
+from core.pipeline import analyze_video
 from core.video import (
     ROI,
     VideoError,
@@ -31,6 +33,7 @@ from visualization.overlays import (
     draw_dense_vectors,
     draw_feature_points,
     draw_lk_arrows,
+    draw_trajectory_overlay,
 )
 
 
@@ -43,6 +46,38 @@ def _report_translation(name: str, result: TranslationResult) -> None:
         print(f"{name} — amplitude : {result.magnitude:.3f} px")
     else:
         print(f"{name} — déplacement : indisponible")
+
+
+def _report_analysis(result: AnalysisResult) -> None:
+    """Print one algorithm's full-video statistics."""
+
+    def position_text(position: tuple[float, float] | None) -> str:
+        return (
+            f"({position[0]:.3f}, {position[1]:.3f}) px"
+            if position is not None
+            else "indisponible"
+        )
+
+    def number_text(value: float | None, unit: str) -> str:
+        return f"{value:.3f} {unit}" if value is not None else "indisponible"
+
+    print(f"\n{result.algorithm} — statut : {result.status}")
+    print(f"Position initiale : {position_text(result.initial_position)}")
+    print(f"Position finale : {position_text(result.final_position)}")
+    print(f"Vitesse moyenne : {number_text(result.average_speed, 'px/s')}")
+    print(f"Vitesse maximale : {number_text(result.maximum_speed, 'px/s')}")
+    print(f"Distance parcourue : {result.traveled_distance:.3f} px")
+    print(f"Déplacement global : {number_text(result.global_displacement, 'px')}")
+    print(f"Images traitées : {result.processed_frames}")
+    print(f"Mesures valides : {result.valid_measurements}")
+    print(f"Échecs de suivi : {result.tracking_failures}")
+    intervals = result.processed_frames - 1
+    rate = (
+        f"{100 * result.valid_measurements / intervals:.1f} %"
+        if intervals
+        else "indisponible"
+    )
+    print(f"Taux de suivi : {rate}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -59,6 +94,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Estimer le mouvement entre les deux premières images",
     )
     parser.add_argument(
+        "--full-analysis",
+        action="store_true",
+        help="Analyser toutes les images avec un état de suivi par algorithme",
+    )
+    parser.add_argument(
         "--output-dir", type=Path, help="Dossier des images de démonstration"
     )
     parser.add_argument(
@@ -73,8 +113,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     try:
-        if args.output_dir and not args.algorithm:
-            raise ValueError("--output-dir nécessite --algorithm.")
+        if args.output_dir and not (args.algorithm or args.full_analysis):
+            raise ValueError("--output-dir nécessite --algorithm ou --full-analysis.")
         if not math.isfinite(args.magnitude_scale) or args.magnitude_scale <= 0:
             raise ValueError("--magnitude-scale doit être positif.")
         with VideoReader(args.video) as reader:
@@ -107,6 +147,37 @@ def main(argv: list[str] | None = None) -> int:
                 f"ROI : x={roi.x}, y={roi.y}, largeur={roi.width}, hauteur={roi.height}"
             )
             print(f"Image grise : {grayscale.shape[1]} × {grayscale.shape[0]} pixels")
+
+            if args.full_analysis:
+                reader.close()  # The pipeline owns its own incremental capture.
+                results = analyze_video(args.video, roi, args.algorithm or "both")
+                images = {}
+                for result in results.values():
+                    _report_analysis(result)
+                    images[f"trajectory_{result.algorithm}.png"] = (
+                        draw_trajectory_overlay(result)
+                    )
+                if args.output_dir:
+                    args.output_dir.mkdir(parents=True, exist_ok=True)
+                    destinations = {name: args.output_dir / name for name in images}
+                    existing = [path for path in destinations.values() if path.exists()]
+                    if existing:
+                        raise ValueError(f"Fichier déjà présent : {existing[0]}")
+                    for name, image in images.items():
+                        destination = destinations[name]
+                        if not cv2.imwrite(str(destination), image):
+                            raise VideoError(
+                                f"Impossible d'enregistrer : {destination}"
+                            )
+                        print(f"Image enregistrée : {destination}")
+                if not args.headless and graphical_preview_available():
+                    try:
+                        for name, image in images.items():
+                            cv2.imshow(f"MotionTrack - {name}", image)
+                        cv2.waitKey(0)
+                    finally:
+                        cv2.destroyAllWindows()
+                return 0
 
             visuals = {}
             if args.algorithm:

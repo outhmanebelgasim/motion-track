@@ -34,3 +34,7 @@ FB_FLAGS = 0
 VECTOR_SAMPLE_STEP = 12
 ARROW_SCALE = 2.0
 HSV_MAGNITUDE_SCALE = 5.0  # Pixels mapped to maximum brightness.
+
+# Dense tracking checks a central ROI patch against the next frame.
+DENSE_ROI_INSET_FRACTION = 0.1
+DENSE_MAX_MEAN_ABS_DIFFERENCE = 30.0  # Intensity levels (uint8).

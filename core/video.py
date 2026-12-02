@@ -179,12 +179,14 @@ class VideoReader:
             raise VideoError(f"Invalid first frame: {self.path}") from exc
         self._first_frame = frame.copy()
         self._pending_first = True
+        self._frames_read = 0
 
         fps = self._capture.get(cv2.CAP_PROP_FPS)
         count = self._capture.get(cv2.CAP_PROP_FRAME_COUNT)
         valid_fps = float(fps) if math.isfinite(fps) and fps > 0 else None
         valid_count = (
-            int(count) if math.isfinite(count) and count >= 1 and count.is_integer()
+            int(count)
+            if math.isfinite(count) and count >= 1 and count.is_integer()
             else None
         )
         self.metadata = VideoMetadata(
@@ -208,14 +210,25 @@ class VideoReader:
             raise VideoError("Video reader is closed.")
         if self._pending_first:
             self._pending_first = False
+            self._frames_read += 1
             return self._first_frame.copy()
-        ok, frame = self._capture.read()
+        try:
+            ok, frame = self._capture.read()
+        except cv2.error as exc:
+            raise VideoError("Video decoding failed.") from exc
         if not ok or frame is None:
+            if (
+                self.metadata.frame_count
+                and self._frames_read < self.metadata.frame_count
+            ):
+                raise VideoError("Video ended before its reported frame count.")
             return None
         try:
-            return validate_frame(frame)
+            validated = validate_frame(frame)
         except ValueError as exc:
             raise VideoError("Decoded frame is invalid.") from exc
+        self._frames_read += 1
+        return validated
 
     def reset(self) -> None:
         """Seek to the beginning when the decoder supports it."""
@@ -229,6 +242,7 @@ class VideoReader:
         validate_frame(frame)
         self._first_frame = frame.copy()
         self._pending_first = True
+        self._frames_read = 0
 
     def close(self) -> None:
         """Release the underlying video resource."""
