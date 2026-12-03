@@ -6,8 +6,8 @@ from dataclasses import asdict
 from pathlib import Path
 
 import cv2
-import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 
 import config
@@ -23,6 +23,7 @@ from visualization.overlays import (
     draw_lk_arrows,
 )
 from visualization.plots import (
+    MATPLOTLIB_LOCK,
     plot_cumulative_distance,
     plot_direction,
     plot_endpoint_error,
@@ -34,13 +35,15 @@ from visualization.plots import (
 
 
 def save_figure(figure: Figure, path: Path, dpi: int = 220) -> None:
-    """Save a high-resolution PNG and close the Figure."""
-    try:
-        if path.exists():
-            raise FileExistsError(path)
-        figure.savefig(path, dpi=dpi, facecolor="white")
-    finally:
-        plt.close(figure)
+    """Render a standalone Agg figure without touching pyplot's global registry."""
+    with MATPLOTLIB_LOCK:
+        try:
+            if path.exists():
+                raise FileExistsError(path)
+            FigureCanvasAgg(figure)
+            figure.savefig(path, dpi=dpi, facecolor="white")
+        finally:
+            figure.clear()
 
 
 def export_measurements_csv(path: Path, result: AnalysisResult) -> None:
@@ -316,7 +319,13 @@ def export_analysis(
                     "endpoint_error.png": plot_endpoint_error(results, ground_truth),
                 }
             )
-        for filename, figure in plots.items():
+        plot_items = list(plots.items())
+        for index, (filename, figure) in enumerate(plot_items):
+            if cancelled and cancelled():
+                with MATPLOTLIB_LOCK:
+                    for _pending_name, pending_figure in plot_items[index:]:
+                        pending_figure.clear()
+                return generated
             save_figure(figure, figure_dir / filename)
             generated.append(f"figures/{filename}")
     video_info = {}

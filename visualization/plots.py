@@ -1,6 +1,9 @@
 """Headless Matplotlib figures for motion analysis and controlled experiments."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from functools import wraps
+from threading import RLock
+from typing import ParamSpec, TypeVar
 
 import matplotlib.image as mpimg
 import numpy as np
@@ -15,6 +18,22 @@ COLORS = {"lucas-kanade": "#2474b5", "farneback": "#e68a2e"}
 LABELS = {"lucas-kanade": "Lucas–Kanade", "farneback": "Farnebäck"}
 TRUTH_COLOR = "#222222"
 FAIL_COLOR = "#bf3c3c"
+MATPLOTLIB_LOCK = RLock()
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
+
+
+def _matplotlib_locked(
+    function: Callable[_P, _R],
+) -> Callable[_P, _R]:
+    """Serialize figure creation with GUI drawing and background PNG export."""
+
+    @wraps(function)
+    def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        with MATPLOTLIB_LOCK:
+            return function(*args, **kwargs)
+
+    return wrapper
 
 
 def _figure(
@@ -60,6 +79,7 @@ def _result_label(name: str, result: AnalysisResult) -> str:
     return f"{LABELS[name]} ({coverage:.0f} % valides)"
 
 
+@_matplotlib_locked
 def plot_trajectory(
     results: Mapping[str, AnalysisResult],
     ground_truth: Sequence[GroundTruthRow] | None = None,
@@ -100,6 +120,7 @@ def plot_trajectory(
     return figure
 
 
+@_matplotlib_locked
 def plot_positions(results: Mapping[str, AnalysisResult]) -> Figure:
     """Show horizontal and vertical center coordinates versus source time."""
     figure, axis = _figure("Position du centre de l'objet")
@@ -117,6 +138,7 @@ def plot_positions(results: Mapping[str, AnalysisResult]) -> Figure:
     return figure
 
 
+@_matplotlib_locked
 def plot_speed(
     results: Mapping[str, AnalysisResult],
     ground_truth: Sequence[GroundTruthRow] | None = None,
@@ -144,6 +166,7 @@ def plot_speed(
     return figure
 
 
+@_matplotlib_locked
 def plot_direction(results: Mapping[str, AnalysisResult]) -> Figure:
     """Scatter directions so 359° and 0° are never joined by a line."""
     figure, axis = _figure("Direction du mouvement")
@@ -162,6 +185,7 @@ def plot_direction(results: Mapping[str, AnalysisResult]) -> Figure:
     return figure
 
 
+@_matplotlib_locked
 def plot_cumulative_distance(results: Mapping[str, AnalysisResult]) -> Figure:
     figure, axis = _figure("Distance parcourue cumulée")
     for name, result in results.items():
@@ -176,6 +200,7 @@ def plot_cumulative_distance(results: Mapping[str, AnalysisResult]) -> Figure:
     return figure
 
 
+@_matplotlib_locked
 def plot_position_error(
     results: Mapping[str, AnalysisResult], ground_truth: Sequence[GroundTruthRow]
 ) -> Figure:
@@ -184,6 +209,7 @@ def plot_position_error(
     )
 
 
+@_matplotlib_locked
 def plot_endpoint_error(
     results: Mapping[str, AnalysisResult], ground_truth: Sequence[GroundTruthRow]
 ) -> Figure:
@@ -249,6 +275,7 @@ def _condition_label(variant: str) -> str:
     return labels.get(variant, variant)
 
 
+@_matplotlib_locked
 def plot_tracking_success(rows: Sequence[Mapping[str, object]]) -> Figure:
     """Compare valid-interval fractions, keeping unavailable rates absent."""
     figure, axis = _figure("Taux de suivi et couverture valide")
@@ -278,6 +305,34 @@ def plot_tracking_success(rows: Sequence[Mapping[str, object]]) -> Figure:
     return figure
 
 
+@_matplotlib_locked
+def plot_endpoint_error_comparison(
+    rows: Sequence[Mapping[str, object]],
+) -> Figure:
+    """Compare mean global endpoint error, leaving qualitative values absent."""
+    figure, axis = _figure("Erreur d'extrémité par variante")
+    grouped = _group_rows(rows)
+    variants = list(grouped)
+    for name in COLORS:
+        values = [
+            _metric(grouped[variant].get(name, {}), "mean_endpoint_error")
+            for variant in variants
+        ]
+        axis.plot(
+            np.arange(len(variants)),
+            [value if value is not None else np.nan for value in values],
+            marker="o",
+            color=COLORS[name],
+            label=LABELS[name],
+        )
+    axis.set_xticks(
+        np.arange(len(variants)), [_condition_label(variant) for variant in variants]
+    )
+    _label(axis, "Variante", "EPE globale moyenne (px)")
+    return figure
+
+
+@_matplotlib_locked
 def plot_displacement_error(rows: Sequence[Mapping[str, object]]) -> Figure:
     """Plot EPE versus nominal displacement; missing errors stay absent."""
     figure, axis = _figure("Déplacement et erreur d'estimation")
@@ -299,6 +354,7 @@ def plot_displacement_error(rows: Sequence[Mapping[str, object]]) -> Figure:
     return figure
 
 
+@_matplotlib_locked
 def plot_illumination_performance(rows: Sequence[Mapping[str, object]]) -> Figure:
     """Show tracking coverage under each brightness condition."""
     figure = plot_tracking_success(rows)
@@ -314,6 +370,7 @@ def plot_illumination_performance(rows: Sequence[Mapping[str, object]]) -> Figur
     return figure
 
 
+@_matplotlib_locked
 def plot_processing_time(rows: Sequence[Mapping[str, object]]) -> Figure:
     figure, axis = _figure("Temps de traitement par méthode")
     grouped = _group_rows(rows)
@@ -336,6 +393,7 @@ def plot_processing_time(rows: Sequence[Mapping[str, object]]) -> Figure:
     return figure
 
 
+@_matplotlib_locked
 def plot_rigidity_fields(
     rigid_path: str,
     deformable_path: str,

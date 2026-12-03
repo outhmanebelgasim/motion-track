@@ -6,11 +6,11 @@ Projet 1 — Estimation du mouvement d'un objet unique. Application scientifique
 
 Estimer le champ de mouvement d'un objet dans une séquence d'images, extraire sa trajectoire globale et étudier sa vitesse et sa direction. Les expériences examineront l'influence de la rigidité, des petits déplacements et de l'éclairage constant. Les objets déformables feront uniquement l'objet d'observations qualitatives.
 
-Deux modes sont prévus : l'analyse d'une vidéo locale et un laboratoire d'expériences synthétiques avec vérité terrain. L'interface prévue comportera Accueil, Analyse vidéo, Laboratoire scientifique et Résultats. Les algorithmes ciblés sont Shi–Tomasi, Lucas–Kanade pyramidal et Farnebäck.
+L'application prend en charge l'analyse d'une vidéo locale et un laboratoire d'expériences synthétiques avec vérité terrain. Elle comporte les pages Accueil, Analyse vidéo, Laboratoire scientifique et Résultats. Les algorithmes ciblés sont Shi–Tomasi, Lucas–Kanade pyramidal et Farnebäck.
 
 ## État du projet
 
-Phase 06 : figures scientifiques réutilisables, export CSV/JSON, vidéos annotées et comparaisons visuelles des six scénarios. Le moteur et les exports fonctionnent sans PySide6 ; l'interface reste à réaliser.
+Phase 07 : application PySide6, analyse vidéo, laboratoire scientifique et résultats intégrés. Le moteur et les exports restent utilisables sans PySide6 depuis la ligne de commande.
 
 ## Installation (Fedora Linux)
 
@@ -25,6 +25,44 @@ python3 -m venv .venv  # uniquement si .venv n'existe pas
 ```
 
 Sous Fedora, l'import de PySide6 peut nécessiter les bibliothèques système X11/XCB, même sans ouvrir de fenêtre.
+
+## Application de bureau
+
+Lancer l'interface avec :
+
+```bash
+.venv/bin/python main.py --gui
+```
+
+La navigation latérale donne accès à quatre pages :
+
+- **Accueil** : accès aux deux parcours.
+- **Analyse vidéo** : importer une vidéo locale, consulter ses métadonnées et sa première image, tracer une ROI, puis choisir Lucas–Kanade, Farnebäck ou les deux. L'aperçu permet de parcourir les images et d'afficher le champ de mouvement ou le suivi.
+- **Laboratoire scientifique** : exécuter E01 à E06 ou les six scénarios avec une graine réglable. Les mesures, la couverture, l'EPE et les graphiques de comparaison reposent sur les sorties réelles du moteur. L'analyse de la variante déformable reste qualitative. Les figures haute résolution, exports CSV/JSON et vidéos annotées sont facultatifs via **Inclure les exports détaillés**.
+- **Résultats** : comparer les algorithmes, consulter les graphiques et le tableau des mesures, puis exporter séparément en CSV, JSON, PNG ou vidéo annotée. **Ouvrir le dossier** affiche le répertoire des exports.
+
+Pendant l'analyse ou l'expérience, le bouton **Annuler** et la touche Échap demandent un arrêt coopératif. La progression reste visible et la fenêtre attend la fin du worker avant de se fermer. Les résultats indisponibles sont signalés explicitement. Les mesures vidéo sont exprimées en pixels et ne comprennent pas d'indicateur de précision sans vérité terrain.
+
+## Limites connues
+
+- Aucune calibration spatiale n'est fournie : positions et distances sont en pixels, vitesses en pixels par seconde.
+- Les vidéos réelles n'ont généralement pas de vérité terrain ; aucune précision n'est alors calculée.
+- L'analyse suppose une translation globale d'un objet unique. Les pertes de suivi sont explicites et les déformations sont étudiées qualitativement seulement.
+
+Les icônes Lucide sont stockées localement dans `assets/icons/`; leur licence ISC est incluse dans `assets/icons/LICENSE`.
+
+### Captures de l'interface
+
+Captures réalisées avec PySide6 en mode Qt hors écran. Elles montrent des séquences et des résultats synthétiques générés par le moteur du projet.
+
+- [Accueil](docs/screenshots/accueil.png)
+- [Résultats sans analyse chargée](docs/screenshots/resultats-vides.png)
+- [Message d'erreur après import invalide](docs/screenshots/erreur-import.png)
+- [Analyse vidéo](docs/screenshots/analyse-video.png)
+- [Laboratoire scientifique](docs/screenshots/laboratoire.png)
+- [Laboratoire en cours d'exécution](docs/screenshots/laboratoire-chargement.png)
+- [Résultats à 1280 × 720](docs/screenshots/resultats-1280x720.png)
+- [Résultats à 1920 × 1080](docs/screenshots/resultats-1920x1080.png)
 
 ## Démonstration vidéo
 
@@ -70,10 +108,10 @@ Utiliser de nouveaux noms de dossiers si ceux de l'exemple existent déjà. Pour
 
 Chaque analyse exportée possède son propre dossier : `summary.json`, `measurements_<méthode>.csv`, `annotated_<méthode>.avi` et `figures/`. Une expérience ajoute `aligned_<méthode>.csv` lorsque la vérité terrain rigide existe, ainsi que des figures de comparaison par scénario. Les CSV emploient `NA` pour une mesure inconnue ; le JSON emploie `null` et omet les métriques de précision sans vérité terrain. Les figures PNG sont enregistrées à 220 dpi. Les vidéos MJPG sont vérifiées après écriture ; XVID/AVI sert de solution de repli si nécessaire.
 
-Les courbes montrent trajectoire, positions, vitesse, direction, distance cumulée et, avec vérité terrain, erreurs de position et EPE globale. Bleu : Lucas–Kanade ; orange : Farnebäck ; noir pointillé : vérité terrain. L'axe vertical des trajectoires suit le repère image (croissant vers le bas). Les trous de suivi restent vides, et la direction indéfinie n'est pas tracée. Les figures scientifiques sont des objets Matplotlib réutilisables par la future interface.
+Les courbes montrent trajectoire, positions, vitesse, direction, distance cumulée et, avec vérité terrain, erreurs de position et EPE globale. Bleu : Lucas–Kanade ; orange : Farnebäck ; noir pointillé : vérité terrain. L'axe vertical des trajectoires suit le repère image (croissant vers le bas). Les trous de suivi restent vides, et la direction indéfinie n'est pas tracée. Les figures scientifiques Matplotlib sont réutilisées dans l'interface.
 
 ## Organisation
 
-`core/` contient la lecture et l'analyse vidéo, `visualization/` les rendus, `experiments/` le laboratoire et `gui/` accueillera l'interface PySide6. `data/` reçoit les vidéos sources et `outputs/` les résultats. La méthode et les résultats expérimentaux sont dans `docs/`.
+`core/` contient la lecture et l'analyse vidéo, `visualization/` les rendus, `experiments/` le laboratoire et `gui/` l'application PySide6. `data/` reçoit les vidéos sources et `outputs/` les résultats. La méthode et les résultats expérimentaux sont dans `docs/`.
 
 Licence MIT : voir [LICENSE](LICENSE).

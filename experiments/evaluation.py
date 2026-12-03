@@ -3,6 +3,7 @@
 import json
 import math
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
@@ -261,7 +262,13 @@ def _save_speed_comparison(
 
 
 def run_experiments(
-    name: str, output_root: str | Path, seed: int = 17, *, full_export: bool = False
+    name: str,
+    output_root: str | Path,
+    seed: int = 17,
+    *,
+    full_export: bool = False,
+    progress: Callable[[int, int], None] | None = None,
+    cancelled: Callable[[], bool] | None = None,
 ) -> list[dict[str, object]]:
     """Run selected scenarios, saving videos, GT, metrics, and small figures."""
     selected = list(SCENARIO_IDS) if name == "all" else [name]
@@ -277,7 +284,12 @@ def run_experiments(
         raise FileExistsError("Comparison summary already exists.")
     root.mkdir(parents=True, exist_ok=True)
     all_rows = []
+    total_variants = sum(len(_variants(scenario, seed)) for scenario in selected)
+    total_steps = 3 * total_variants + len(selected)
+    completed_steps = 0
     for scenario in selected:
+        if cancelled and cancelled():
+            return all_rows
         scenario_dir = root / SCENARIO_IDS[scenario]
         scenario_dir.mkdir()
         write_json(
@@ -286,7 +298,16 @@ def run_experiments(
         rows = []
         last_generated = None
         last_results = None
+
+        def keep_partial_results() -> list[dict[str, object]]:
+            if rows:
+                _write_summary(scenario_dir / "summary.csv", rows)
+                all_rows.extend(rows)
+            return all_rows
+
         for variant, settings in _variants(scenario, seed):
+            if cancelled and cancelled():
+                return keep_partial_results()
             variant_dir = scenario_dir / variant
             generated = generate_video(settings, variant_dir)
             roi = generated.initial_roi
@@ -301,9 +322,16 @@ def run_experiments(
             elapsed = {}
             for algorithm in ("lucas-kanade", "farneback"):
                 start = time.perf_counter()
-                result = analyze_video(generated.path, roi, algorithm)
+                result = analyze_video(
+                    generated.path, roi, algorithm, cancelled=cancelled
+                )
+                if cancelled and cancelled():
+                    return keep_partial_results()
                 elapsed[algorithm] = time.perf_counter() - start
                 results[algorithm] = result[algorithm]
+                completed_steps += 1
+                if progress:
+                    progress(completed_steps, total_steps)
             last_generated, last_results = generated, results
             _save_visualizations(
                 generated,
@@ -359,11 +387,21 @@ def run_experiments(
                     ground_truth=generated.ground_truth,
                     evaluations=evaluations,
                     source_type="synthetic",
+                    cancelled=cancelled,
                 )
+                if cancelled and cancelled():
+                    return keep_partial_results()
+            completed_steps += 1
+            if progress:
+                progress(completed_steps, total_steps)
         _write_summary(scenario_dir / "summary.csv", rows)
+        if cancelled and cancelled():
+            all_rows.extend(rows)
+            return all_rows
         if full_export:
             from visualization.exports import save_figure
             from visualization.plots import (
+                MATPLOTLIB_LOCK,
                 plot_displacement_error,
                 plot_illumination_performance,
                 plot_processing_time,
@@ -404,7 +442,16 @@ def run_experiments(
                     last_results, last_generated.ground_truth
                 )
             for filename, figure in plots.items():
+                if cancelled and cancelled():
+                    with MATPLOTLIB_LOCK:
+                        for pending in plots.values():
+                            pending.clear()
+                    all_rows.extend(rows)
+                    return all_rows
                 save_figure(figure, comparison / filename)
+        completed_steps += 1
+        if progress:
+            progress(completed_steps, total_steps)
         if scenario == "rigidity":
             with (scenario_dir / "qualitative_notes.md").open(
                 "w", encoding="utf-8"

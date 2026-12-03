@@ -86,6 +86,9 @@ def main(argv: list[str] | None = None) -> int:
     """Inspect the first video frame and select one object."""
     parser = argparse.ArgumentParser(description="MotionTrack — démonstration vidéo")
     parser.add_argument("--video", help="Chemin d'une vidéo locale")
+    parser.add_argument(
+        "--gui", action="store_true", help="Ouvrir l'application de bureau PySide6"
+    )
     parser.add_argument("--roi", nargs=4, type=int, metavar=("X", "Y", "W", "H"))
     parser.add_argument(
         "--headless", action="store_true", help="Désactiver les fenêtres"
@@ -140,6 +143,12 @@ def main(argv: list[str] | None = None) -> int:
             args.export_all,
         )
     )
+    if args.gui:
+        if args.video or args.experiment or args.headless or export_requested:
+            parser.error("--gui ne peut pas être combiné aux commandes CLI.")
+        from gui.window import launch_gui
+
+        return launch_gui()
     if args.experiment:
         if args.video or args.roi or args.algorithm or args.full_analysis:
             parser.error("--experiment ne peut pas être combiné aux options vidéo.")
