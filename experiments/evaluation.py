@@ -2,8 +2,9 @@
 
 import json
 import math
+import statistics
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
@@ -261,16 +262,182 @@ def _save_speed_comparison(
     write_csv(path, fields, rows)
 
 
+REPEATED_METRICS = (
+    "mean_position_error",
+    "position_rmse",
+    "mean_endpoint_error",
+    "speed_mae",
+    "final_position_error",
+    "processing_time",
+)
+
+
+def summarize_repeated_results(
+    rows: Sequence[Mapping[str, object]],
+) -> list[dict[str, object]]:
+    """Aggregate seed runs per scenario/variant without converting gaps to zero."""
+    if not rows:
+        raise ValueError("At least one repeated experiment result is required.")
+
+    grouped: dict[tuple[str, str, str], list[Mapping[str, object]]] = {}
+    for row in rows:
+        try:
+            seed = row["seed"]
+            experiment_id = row["experiment_id"]
+            variant = row["variant"]
+            algorithm = row["algorithm"]
+            qualitative = row["qualitative_only"]
+        except KeyError as exc:
+            raise ValueError(f"Repeated result is missing {exc.args[0]}.") from exc
+        if (
+            type(seed) is not int
+            or seed < 0
+            or not isinstance(experiment_id, str)
+            or not isinstance(variant, str)
+            or not isinstance(algorithm, str)
+            or type(qualitative) is not bool
+        ):
+            raise ValueError("Repeated result identity fields are invalid.")
+        key = (experiment_id, variant, algorithm)
+        group = grouped.setdefault(key, [])
+        if any(existing["seed"] == seed for existing in group):
+            raise ValueError(f"Duplicate seed {seed} for {experiment_id}/{variant}.")
+        if group and group[0]["qualitative_only"] is not qualitative:
+            raise ValueError("A condition cannot mix qualitative and rigid runs.")
+        group.append(row)
+
+    summary = []
+    for (experiment_id, variant, algorithm), group in grouped.items():
+        qualitative = bool(group[0]["qualitative_only"])
+        item: dict[str, object] = {
+            "experiment_id": experiment_id,
+            "variant": variant,
+            "algorithm": algorithm,
+            "qualitative_only": qualitative,
+            "seed_count": len(group),
+            "seeds": ";".join(str(row["seed"]) for row in group),
+            "analysis_statuses": ";".join(
+                str(row.get("analysis_status") or "indisponible") for row in group
+            ),
+        }
+        if qualitative:
+            for field in (
+                "expected_intervals_total",
+                "valid_measurements_total",
+                "failed_measurements_total",
+                "valid_measurement_coverage",
+                "speed_valid_measurements_total",
+                "speed_coverage",
+            ):
+                item[field] = None
+        else:
+            expected = sum(int(row.get("expected_intervals") or 0) for row in group)
+            valid = sum(int(row.get("valid_measurements") or 0) for row in group)
+            failed = sum(int(row.get("failed_measurements") or 0) for row in group)
+            speed_valid = sum(
+                int(row.get("speed_valid_measurements") or 0) for row in group
+            )
+            item.update(
+                {
+                    "expected_intervals_total": expected,
+                    "valid_measurements_total": valid,
+                    "failed_measurements_total": failed,
+                    "valid_measurement_coverage": (
+                        valid / expected if expected else None
+                    ),
+                    "speed_valid_measurements_total": speed_valid,
+                    "speed_coverage": speed_valid / expected if expected else None,
+                }
+            )
+        for metric in REPEATED_METRICS:
+            values = []
+            for row in group:
+                value = row.get(metric)
+                if type(value) not in (int, float) or not math.isfinite(value):
+                    continue
+                values.append(float(value))
+            item[f"{metric}_mean"] = (
+                statistics.mean(values) if values else None
+            )
+            item[f"{metric}_sample_sd"] = (
+                statistics.stdev(values) if len(values) > 1 else None
+            )
+            item[f"{metric}_valid_runs"] = len(values)
+            if qualitative and metric != "processing_time":
+                item[f"{metric}_mean"] = None
+                item[f"{metric}_sample_sd"] = None
+                item[f"{metric}_valid_runs"] = 0
+        summary.append(item)
+    return summary
+
+
+def run_repeated_experiments(
+    output_root: str | Path,
+    seeds: Sequence[int],
+    *,
+    full_export: bool = False,
+) -> list[dict[str, object]]:
+    """Run every controlled scenario for each seed and write both CSV tables."""
+    seed_list = list(seeds)
+    if not seed_list or any(type(seed) is not int or seed < 0 for seed in seed_list):
+        raise ValueError("At least one nonnegative integer seed is required.")
+    if len(set(seed_list)) != len(seed_list):
+        raise ValueError("Repeated experiment seeds must be unique.")
+
+    root = Path(output_root)
+    seed_roots = [root / f"seed-{seed}" for seed in seed_list]
+    targets = (root / "replicated_results.csv", root / "replicated_summary.csv")
+    figure_directory = root / "representative_figures"
+    if any(path.exists() for path in seed_roots) or any(
+        path.exists() for path in targets
+    ) or figure_directory.exists():
+        raise FileExistsError("Repeated experiment outputs already exist.")
+    root.mkdir(parents=True, exist_ok=True)
+
+    raw_rows: list[dict[str, object]] = []
+    for seed, seed_root in zip(seed_list, seed_roots, strict=True):
+        raw_rows.extend(
+            {"seed": seed, **row}
+            for row in run_experiments(
+                "all",
+                seed_root,
+                seed,
+                full_export=full_export,
+                save_visualizations=full_export,
+            )
+        )
+    summary_rows = summarize_repeated_results(raw_rows)
+    write_csv(targets[0], list(raw_rows[0]), raw_rows)
+    write_csv(targets[1], list(summary_rows[0]), summary_rows)
+    from visualization.exports import save_figure
+    from visualization.plots import (
+        plot_repeated_displacement_error,
+        plot_repeated_illumination_coverage,
+    )
+
+    figure_directory.mkdir()
+    for filename, figure in (
+        ("E02_displacement_epe.png", plot_repeated_displacement_error(summary_rows)),
+        (
+            "E03_illumination_coverage.png",
+            plot_repeated_illumination_coverage(summary_rows),
+        ),
+    ):
+        save_figure(figure, figure_directory / filename)
+    return summary_rows
+
+
 def run_experiments(
     name: str,
     output_root: str | Path,
     seed: int = 17,
     *,
     full_export: bool = False,
+    save_visualizations: bool = True,
     progress: Callable[[int, int], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
 ) -> list[dict[str, object]]:
-    """Run selected scenarios, saving videos, GT, metrics, and small figures."""
+    """Run scenarios and save essential figures unless explicitly suppressed."""
     selected = list(SCENARIO_IDS) if name == "all" else [name]
     if any(item not in SCENARIO_IDS for item in selected):
         raise ValueError(f"Unknown experiment: {name}")
@@ -333,12 +500,13 @@ def run_experiments(
                 if progress:
                     progress(completed_steps, total_steps)
             last_generated, last_results = generated, results
-            _save_visualizations(
-                generated,
-                results,
-                variant_dir,
-                motion_fields=scenario in ("reference", "rigidity"),
-            )
+            if save_visualizations:
+                _save_visualizations(
+                    generated,
+                    results,
+                    variant_dir,
+                    motion_fields=scenario in ("reference", "rigidity"),
+                )
             if scenario == "variable-speed":
                 _save_speed_comparison(
                     variant_dir / "speed_comparison.csv",
@@ -370,6 +538,9 @@ def run_experiments(
                     ),
                 }
                 if metrics is None:
+                    # Runtime is observable without rigid ground truth; keep all
+                    # accuracy and coverage measurements unavailable for deformation.
+                    row["processing_time"] = elapsed[algorithm]
                     row["analysis_status"] = result.status
                 rows.append(row)
             if full_export:

@@ -174,7 +174,7 @@ class MotionTrackWindow(QMainWindow):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("MotionTrack — Vision scientifique")
+        self.setWindowTitle(f"MotionTrack v{config.APP_VERSION} — Vision scientifique")
         self.setMinimumSize(940, 650)
         self.resize(1280, 760)
         self.setWindowIcon(load_icon("scan", "#60A5FA", 24))
@@ -1144,6 +1144,13 @@ class MotionTrackWindow(QMainWindow):
         full_export = self.lab_full_export.isChecked()
         self.lab_progress.setValue(0)
         self.lab_status.setText("Expérience en cours…")
+        self.lab_rows = []
+        self.lab_output = None
+        self.lab_table.setRowCount(0)
+        self.lab_open_folder_button.setEnabled(False)
+        self.lab_figure_choice.blockSignals(True)
+        self.lab_figure_choice.clear()
+        self.lab_figure_choice.blockSignals(False)
         self.lab_figure.clear()
         if full_export:
             self._clear_result_figures()
@@ -1365,6 +1372,7 @@ def launch_gui() -> int:
     """Run the standalone desktop application; CLI remains in main.py."""
     app = QApplication.instance() or QApplication([])
     app.setApplicationName("MotionTrack")
+    app.setApplicationVersion(config.APP_VERSION)
     app.setStyle("Fusion")
     app.setStyleSheet((ROOT / "gui" / "styles.qss").read_text(encoding="utf-8"))
     window = MotionTrackWindow()

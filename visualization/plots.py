@@ -355,6 +355,123 @@ def plot_displacement_error(rows: Sequence[Mapping[str, object]]) -> Figure:
 
 
 @_matplotlib_locked
+def plot_repeated_displacement_error(
+    rows: Sequence[Mapping[str, object]],
+) -> Figure:
+    """Plot seed means and sample deviations for the E02 displacement sweep."""
+    by_variant: dict[str, dict[str, Mapping[str, object]]] = {}
+    for row in rows:
+        if row.get("experiment_id") == "E02_displacement":
+            by_variant.setdefault(str(row["variant"]), {})[
+                str(row["algorithm"])
+            ] = row
+    variants = sorted(by_variant, key=lambda value: int(value.removeprefix("d")))
+    if not variants:
+        raise ValueError("Repeated results do not contain E02 displacement data.")
+    figure, axis = _figure("E02 — EPE selon le déplacement (graines répétées)")
+    magnitudes = np.asarray([int(value.removeprefix("d")) for value in variants])
+    failures = [
+        index
+        for index, variant in enumerate(variants)
+        if any(
+            _metric(condition, "valid_measurement_coverage") == 0
+            for condition in by_variant[variant].values()
+        )
+    ]
+    for name in COLORS:
+        means = []
+        error_positions = []
+        error_means = []
+        error_deviations = []
+        for index, variant in enumerate(variants):
+            row = by_variant[variant].get(name, {})
+            mean = _metric(row, "mean_endpoint_error_mean")
+            deviation = _metric(row, "mean_endpoint_error_sample_sd")
+            means.append(mean if mean is not None else np.nan)
+            if mean is not None and deviation is not None:
+                error_positions.append(magnitudes[index])
+                error_means.append(mean)
+                error_deviations.append(deviation)
+        axis.plot(
+            magnitudes,
+            means,
+            marker="o",
+            color=COLORS[name],
+            label=LABELS[name],
+        )
+        if error_positions:
+            axis.errorbar(
+                error_positions,
+                error_means,
+                yerr=error_deviations,
+                fmt="none",
+                capsize=3,
+                color=COLORS[name],
+            )
+    maximum = max(
+        (
+            value
+            for line in axis.lines
+            for value in line.get_ydata()
+            if np.isfinite(value)
+        ),
+        default=0.0,
+    )
+    for index in failures:
+        axis.text(
+            magnitudes[index],
+            max(maximum * 0.88, 0.0005),
+            "Échec",
+            color=FAIL_COLOR,
+            ha="center",
+        )
+    axis.set_xticks(magnitudes)
+    _label(axis, "Déplacement nominal (px/image)", "EPE globale moyenne (px)")
+    return figure
+
+
+@_matplotlib_locked
+def plot_repeated_illumination_coverage(
+    rows: Sequence[Mapping[str, object]],
+) -> Figure:
+    """Plot pooled valid-interval coverage for repeated E03 runs."""
+    variants = ("constant", "moderate", "strong")
+    grouped: dict[str, dict[str, Mapping[str, object]]] = {}
+    for row in rows:
+        if row.get("experiment_id") == "E03_illumination":
+            grouped.setdefault(str(row["variant"]), {})[
+                str(row["algorithm"])
+            ] = row
+    if not grouped:
+        raise ValueError("Repeated results do not contain E03 illumination data.")
+    figure, axis = _figure("E03 — Couverture sous variation lumineuse")
+    positions = np.arange(len(variants))
+    for offset, name in ((-0.18, "lucas-kanade"), (0.18, "farneback")):
+        values = []
+        for variant in variants:
+            row = grouped.get(variant, {}).get(name, {})
+            coverage = _metric(row, "valid_measurement_coverage")
+            values.append(100 * coverage if coverage is not None else np.nan)
+        axis.bar(
+            positions + offset,
+            values,
+            0.34,
+            color=COLORS[name],
+            label=LABELS[name],
+        )
+    if all(
+        _metric(grouped.get(variant, {}).get(name, {}), "valid_measurement_coverage")
+        == 0
+        for name in COLORS
+    ):
+        axis.text(2, 3, "Aucune mesure valide", color=FAIL_COLOR, ha="center")
+    axis.set_xticks(positions, ("Constante", "Modérée", "Forte"))
+    axis.set_ylim(0, 110)
+    _label(axis, "Variation d'illumination", "Intervalles suivis valides (%)")
+    return figure
+
+
+@_matplotlib_locked
 def plot_illumination_performance(rows: Sequence[Mapping[str, object]]) -> Figure:
     """Show tracking coverage under each brightness condition."""
     figure = plot_tracking_success(rows)

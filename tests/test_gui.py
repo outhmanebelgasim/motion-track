@@ -1,12 +1,16 @@
 """Offscreen tests for real GUI workflows and source-coordinate selection."""
 
 import os
+import tempfile
 import time
 from pathlib import Path
 from threading import Event
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("MPLCONFIGDIR", "/tmp/motiontrack_test_matplotlib")
+os.environ.setdefault(
+    "MPLCONFIGDIR",
+    str(Path(tempfile.gettempdir()) / "motiontrack_test_matplotlib"),
+)
 
 import numpy as np
 import pytest
@@ -203,6 +207,26 @@ def test_laboratory_runs_reference_offscreen(
     assert all(
         row["mean_endpoint_error"] is not None for row in window.lab_rows
     )
+
+
+def test_new_laboratory_run_clears_previous_results(
+    window: MotionTrackWindow, tmp_path: Path, monkeypatch
+) -> None:
+    window.navigate(2)
+    window.lab_directory.setText(str(tmp_path))
+    window.lab_rows = [{"experiment_id": "old"}]
+    window.lab_table.setRowCount(1)
+    window.lab_output = tmp_path / "previous-run"
+    window.lab_open_folder_button.setEnabled(True)
+    monkeypatch.setattr(window, "_run_task", lambda *_args, **_kwargs: None)
+
+    window.start_experiment(False)
+
+    assert window.lab_rows == []
+    assert window.lab_table.rowCount() == 0
+    assert window.lab_output is None
+    assert not window.lab_open_folder_button.isEnabled()
+    assert window.lab_figure_choice.count() == 0
 
 
 def test_laboratory_runs_all_scenarios_offscreen(

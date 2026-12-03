@@ -1,117 +1,285 @@
-# MotionTrack
+# MotionTrack v1.0.0
 
-Projet 1 — Estimation du mouvement d'un objet unique. Application scientifique de bureau en Python, développée par Outhmane BELGASIM.
+MotionTrack is a scientific desktop application for estimating the motion of a
+single selected object in video. It builds an object trajectory and reports
+displacement, speed, direction, tracking coverage, and per-frame measurements.
 
-## Objectif
+**Academic context:** Project 1 — single-object motion estimation in computer vision. **Author:** Outhmane BELGASIM. **Application language:** French.
 
-Estimer le champ de mouvement d'un objet dans une séquence d'images, extraire sa trajectoire globale et étudier sa vitesse et sa direction. Les expériences examineront l'influence de la rigidité, des petits déplacements et de l'éclairage constant. Les objets déformables feront uniquement l'objet d'observations qualitatives.
+**Tested locally:** Fedora/Linux, Python 3.14.8. Windows CI is configured but
+has not yet completed, so Windows compatibility is not claimed as validated.
 
-L'application prend en charge l'analyse d'une vidéo locale et un laboratoire d'expériences synthétiques avec vérité terrain. Elle comporte les pages Accueil, Analyse vidéo, Laboratoire scientifique et Résultats. Les algorithmes ciblés sont Shi–Tomasi, Lucas–Kanade pyramidal et Farnebäck.
+## Features
 
-## État du projet
+- Import a video, inspect its metadata and first frame, and select an object ROI.
+- Compare pyramidal Lucas–Kanade tracking with dense Farnebäck optical flow;
+  Shi–Tomasi detects the sparse features used by Lucas–Kanade.
+- View motion overlays, trajectories, positions, speed in px/s, direction,
+  cumulative distance, tracking coverage, and measurement tables.
+- Run six deterministic laboratory scenarios (E01–E06), with repeated-seed
+  summaries and ground-truth evaluation for rigid objects.
+- Keep deformable-object results qualitative; unavailable measurements remain
+  explicitly unavailable.
+- Export CSV, JSON, PNG figures, and annotated video. Detailed laboratory
+  exports are optional.
+- Use a dark PySide6 workspace with locally stored Lucide SVG icons and
+  cooperative task cancellation.
 
-Phase 07 : application PySide6, analyse vidéo, laboratoire scientifique et résultats intégrés. Le moteur et les exports restent utilisables sans PySide6 depuis la ligne de commande.
+## Screenshots
 
-## Installation (Fedora Linux)
+These are actual Qt offscreen captures of the application. They do not
+constitute native desktop validation.
 
-Python 3.14 et un environnement virtuel `.venv` sont utilisés ici. Depuis la racine du dépôt :
+![MotionTrack home page](docs/screenshots/accueil.png)
 
-```bash
-python3 -m venv .venv  # uniquement si .venv n'existe pas
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python main.py --help
-.venv/bin/python -m pytest
-.venv/bin/python -m ruff check .
+![Video analysis page](docs/screenshots/analyse-video.png)
+
+![Scientific laboratory page](docs/screenshots/laboratoire.png)
+
+![Results page at 1280 by 720](docs/screenshots/resultats-1280x720.png)
+
+![Results page at 1920 by 1080](docs/screenshots/resultats-1920x1080.png)
+
+## Technology stack
+
+- Python 3.14
+- OpenCV and NumPy for video and optical-flow processing
+- Matplotlib for scientific plots and figure export
+- PySide6 and Qt for the desktop interface and worker threads
+- pytest and Ruff for automated validation and linting
+
+## Architecture
+
+### 1. System overview
+
+```mermaid
+flowchart LR
+    User[Researcher] --> GUI[PySide6 desktop application]
+    User --> CLI[main.py command line]
+    GUI --> Worker[TaskWorker QThread]
+    Worker --> Pipeline[core video pipeline]
+    Worker --> Lab[scientific experiment runner]
+    Worker --> Export[analysis exports]
+    CLI --> Pipeline
+    CLI --> Lab
+    Pipeline --> Video[VideoReader and frame validation]
+    Pipeline --> Flow[optical-flow algorithms]
+    Pipeline --> Motion[trajectory and kinematic measurements]
+    Lab --> Generator[synthetic video and ground truth]
+    Lab --> Evaluation[aligned evaluation and aggregation]
+    Pipeline --> Results[measurements and figures]
+    Lab --> Results
+    Export --> Results
 ```
 
-Sous Fedora, l'import de PySide6 peut nécessiter les bibliothèques système X11/XCB, même sans ouvrir de fenêtre.
+### 2. Computer-vision processing pipeline
 
-## Application de bureau
+Each method maintains its own tracking state. Frames are decoded
+incrementally, and both methods receive the same initial ROI and source frames.
 
-Lancer l'interface avec :
+```mermaid
+flowchart LR
+    V[Input video] --> R[Incremental VideoReader]
+    R --> F[Consecutive frame pair]
+    F --> P[Grayscale conversion and selected ROI]
+    P --> LK1[Shi-Tomasi feature detection]
+    LK1 --> LK2[Pyramidal Lucas-Kanade sparse flow]
+    LK2 --> LK3[Robust translation estimate]
+    P --> FB1[Farneback dense flow]
+    FB1 --> FB2[Select valid vectors in tracked ROI]
+    FB2 --> FB3[Robust translation estimate]
+    LK3 --> LKS[Independent LK position and tracking state]
+    FB3 --> FBS[Independent Farneback position and tracking state]
+    LKS --> M[Per-frame motion measurements]
+    FBS --> M
+    M --> K[Trajectory, speed, direction, distance, coverage]
+    K --> O[Overlays, plots, tables and optional exports]
+```
+
+### 3. Scientific experiments
+
+```mermaid
+flowchart LR
+    S[Seed and E01-E06 scenario] --> G[Synthetic generator]
+    G --> V[Video, ROI and rendered positions]
+    V --> A1[Lucas-Kanade analysis]
+    V --> A2[Farneback analysis]
+    V --> GT[Rigid ground truth, when defined]
+    A1 --> E[Frame-aligned evaluation]
+    A2 --> E
+    GT --> E
+    E --> R[Per-run metrics and tracking coverage]
+    R --> AG[Repeated-seed mean, sample SD and valid-run counts]
+    AG --> C[CSV tables and representative comparison figures]
+    G -. deformable E04 has no rigid ground truth .-> Q[Qualitative field observation only]
+```
+
+### 4. Desktop threading
+
+```mermaid
+flowchart LR
+    U[User action] --> GUI[GUI thread: widgets and interactive Qt plot canvas]
+    GUI -->|start task| W[TaskWorker on QThread]
+    W --> T[Video analysis, experiments or exports]
+    T -->|progress / completed / failed signals| GUI
+    GUI -->|cancel action| E[Cooperative cancellation Event]
+    E --> W
+    T -->|optional detailed artifacts| X[Agg figures, CSV, JSON and annotated video]
+    X -->|result signal| GUI
+```
+
+`TaskWorker` performs long-running work outside the GUI thread and emits Qt
+signals for progress and completion. The GUI owns its interactive Matplotlib
+canvas; background figure rendering uses Agg with a shared rendering lock.
+Cancellation is cooperative. Full experiment artifacts are generated only
+when explicitly requested.
+
+## Simplified project structure
+
+```text
+main.py                  CLI entry point and desktop launcher
+config.py                Shared algorithm and application settings
+core/                    Video reader, optical flow, motion analysis, pipeline
+experiments/             Synthetic generator and scientific evaluation
+visualization/           Overlays, Matplotlib plots and exports
+gui/                     PySide6 pages, reusable widgets and QThread worker
+assets/icons/            Local Lucide SVG icons and license
+tests/                   Unit, integration and offscreen GUI tests
+docs/                    French methodology, results, validation and demo
+data/                    Input locations; personal videos are Git-ignored
+outputs/                 Generated metrics, figures and videos
+.github/workflows/       Linux and Windows GitHub Actions CI
+```
+
+## Installation
+
+The lock file was resolved and verified with Python 3.14.8 on Linux. Windows
+uses the same pinned package versions; its automated CI result is pending.
+
+### Fedora / Linux
+
+```bash
+python3.14 -m venv .venv
+.venv/bin/python -m pip install -r requirements-lock.txt
+.venv/bin/python main.py --version
+```
+
+### Windows PowerShell
+
+```powershell
+py -3.14 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-lock.txt
+.\.venv\Scripts\python.exe main.py --version
+```
+
+The pinned dependencies include the desktop and test requirements. Use Python
+3.14 on both platforms; the Windows matrix job is the pending compatibility
+check.
+
+## Launch and usage
+
+Start the desktop application:
 
 ```bash
 .venv/bin/python main.py --gui
 ```
 
-La navigation latérale donne accès à quatre pages :
-
-- **Accueil** : accès aux deux parcours.
-- **Analyse vidéo** : importer une vidéo locale, consulter ses métadonnées et sa première image, tracer une ROI, puis choisir Lucas–Kanade, Farnebäck ou les deux. L'aperçu permet de parcourir les images et d'afficher le champ de mouvement ou le suivi.
-- **Laboratoire scientifique** : exécuter E01 à E06 ou les six scénarios avec une graine réglable. Les mesures, la couverture, l'EPE et les graphiques de comparaison reposent sur les sorties réelles du moteur. L'analyse de la variante déformable reste qualitative. Les figures haute résolution, exports CSV/JSON et vidéos annotées sont facultatifs via **Inclure les exports détaillés**.
-- **Résultats** : comparer les algorithmes, consulter les graphiques et le tableau des mesures, puis exporter séparément en CSV, JSON, PNG ou vidéo annotée. **Ouvrir le dossier** affiche le répertoire des exports.
-
-Pendant l'analyse ou l'expérience, le bouton **Annuler** et la touche Échap demandent un arrêt coopératif. La progression reste visible et la fenêtre attend la fin du worker avant de se fermer. Les résultats indisponibles sont signalés explicitement. Les mesures vidéo sont exprimées en pixels et ne comprennent pas d'indicateur de précision sans vérité terrain.
-
-## Limites connues
-
-- Aucune calibration spatiale n'est fournie : positions et distances sont en pixels, vitesses en pixels par seconde.
-- Les vidéos réelles n'ont généralement pas de vérité terrain ; aucune précision n'est alors calculée.
-- L'analyse suppose une translation globale d'un objet unique. Les pertes de suivi sont explicites et les déformations sont étudiées qualitativement seulement.
-
-Les icônes Lucide sont stockées localement dans `assets/icons/`; leur licence ISC est incluse dans `assets/icons/LICENSE`.
-
-### Captures de l'interface
-
-Captures réalisées avec PySide6 en mode Qt hors écran. Elles montrent des séquences et des résultats synthétiques générés par le moteur du projet.
-
-- [Accueil](docs/screenshots/accueil.png)
-- [Résultats sans analyse chargée](docs/screenshots/resultats-vides.png)
-- [Message d'erreur après import invalide](docs/screenshots/erreur-import.png)
-- [Analyse vidéo](docs/screenshots/analyse-video.png)
-- [Laboratoire scientifique](docs/screenshots/laboratoire.png)
-- [Laboratoire en cours d'exécution](docs/screenshots/laboratoire-chargement.png)
-- [Résultats à 1280 × 720](docs/screenshots/resultats-1280x720.png)
-- [Résultats à 1920 × 1080](docs/screenshots/resultats-1920x1080.png)
-
-## Démonstration vidéo
-
-```bash
-.venv/bin/python main.py --video data/real/sample.mp4
-.venv/bin/python main.py --video data/real/sample.mp4 --roi 100 120 150 100
-.venv/bin/python main.py --video data/real/sample.mp4 --roi 100 120 150 100 --headless
-.venv/bin/python main.py --video data/real/sample.mp4 --roi 100 120 150 100 --algorithm lucas-kanade --headless
-.venv/bin/python main.py --video data/real/sample.mp4 --roi 100 120 150 100 --algorithm farneback --headless
-.venv/bin/python main.py --video data/real/sample.mp4 --roi 100 120 150 100 --algorithm both --headless --output-dir outputs/figures/demo
-.venv/bin/python main.py --video data/real/sample.mp4 --roi 100 120 150 100 --algorithm both --full-analysis --headless --output-dir outputs/figures/trajectoires
+```powershell
+.\.venv\Scripts\python.exe main.py --gui
 ```
 
-Sans `--roi`, une fenêtre OpenCV permet de tracer un rectangle sur la première image (Entrée ou Espace pour valider, Échap pour annuler). La fenêtre nécessite un affichage et un backend OpenCV compatibles. Avec `--headless`, `--roi X Y LARGEUR HAUTEUR` est obligatoire. Les coordonnées sont toujours exprimées dans l'image originale ; un éventuel redimensionnement sert uniquement à l'affichage. Les métadonnées manquantes, notamment le FPS, sont affichées comme indisponibles.
+The GUI workflow is: import a video, inspect its metadata and first frame,
+select an ROI, choose Lucas–Kanade, Farnebäck, or both, then inspect the motion
+field, trajectory, speed, direction, coverage, and results. The **Laboratoire
+scientifique** page runs E01–E06 and supports cooperative cancellation.
 
-`--algorithm` accepte `lucas-kanade`, `farneback` ou `both`. Sans cet argument, le comportement vidéo de la phase 02 est conservé. Le masque de ROI limite les points Shi–Tomasi et les vecteurs denses analysés à l'objet. `--output-dir` enregistre les vues de démonstration sans écraser les fichiers existants ; `--magnitude-scale` fixe le nombre de pixels de déplacement correspondant à la luminosité maximale de la vue HSV (5 par défaut). Une estimation impossible est indiquée explicitement.
+The following CLI examples use new output directories because MotionTrack
+protects existing results from accidental overwrite. Paths use forward slashes
+in both shells; Python's `pathlib` accepts them on Windows.
 
-Avec `--full-analysis`, toutes les images sont traitées une à une. Chaque méthode possède sa propre trajectoire et sa propre ROI. Le programme rapporte position, vitesses, distance parcourue, déplacement global, échecs et taux de suivi ; le dossier de sortie reçoit une image finale annotée par méthode. La vitesse utilise la cadence de la vidéo source et reste indisponible si celle-ci est invalide. Une perte de suivi arrête la trajectoire de la méthode concernée : aucune distance n'est ajoutée pendant les intervalles inconnus.
-
-## Laboratoire scientifique
-
-```bash
-.venv/bin/python main.py --experiment reference --headless --seed 17 --output-dir outputs/metrics/essai_reference
-.venv/bin/python main.py --experiment displacement --headless --seed 17 --output-dir outputs/metrics/essai_deplacement
-.venv/bin/python main.py --experiment illumination --headless --seed 17 --output-dir outputs/metrics/essai_lumiere
-.venv/bin/python main.py --experiment rigidity --headless --seed 17 --output-dir outputs/metrics/essai_rigidite
-.venv/bin/python main.py --experiment stationary --headless --seed 17 --output-dir outputs/metrics/essai_immobile
-.venv/bin/python main.py --experiment variable-speed --headless --seed 17 --output-dir outputs/metrics/essai_vitesse
-.venv/bin/python main.py --experiment all --headless --seed 17 --output-dir outputs/metrics/essai_complet
-```
-
-Chaque scénario crée ses vidéos MJPG, paramètres JSON, mesures CSV et vues essentielles. Le fichier `comparison_summary.csv` regroupe les six scénarios avec `all`. Les objets déformables n'ont pas de vérité terrain de translation rigide ni de classement quantitatif. `NA` indique une valeur indisponible. Choisir un nouveau dossier à chaque exécution : les sorties existantes ne sont pas écrasées. La méthode et les résultats de référence sont détaillés dans [docs/experiments.md](docs/experiments.md).
-
-## Figures et exports scientifiques
+Generate the reference video and ground truth, analyze both methods, then run
+the three-seed laboratory campaign:
 
 ```bash
-.venv/bin/python main.py --experiment reference --headless --seed 17 --export-all --output-dir outputs/metrics/phase06_reference_experiment
-.venv/bin/python main.py --video outputs/metrics/phase06_reference_experiment/E01_reference/reference/video.avi --roi 40 40 48 48 --algorithm both --full-analysis --headless --export-all --output-dir outputs/metrics/phase06_analysis_demo
-.venv/bin/python main.py --experiment all --headless --seed 17 --export-all --output-dir outputs/metrics/phase06_experiments
+.venv/bin/python main.py --experiment reference --seed 17 --headless --output-dir outputs/metrics/demo-source
+.venv/bin/python main.py --video outputs/metrics/demo-source/E01_reference/reference/video.avi --roi 40 40 48 48 --algorithm both --full-analysis --headless --export-all --output-dir outputs/metrics/demo-analysis
+.venv/bin/python main.py --experiment all --seeds 17 42 123 --headless --output-dir outputs/metrics/demo-multiseed
 ```
 
-Utiliser de nouveaux noms de dossiers si ceux de l'exemple existent déjà. Pour une analyse vidéo, `--export-figures`, `--export-csv`, `--export-json` et `--export-video` sélectionnent séparément les sorties ; `--export-all` les réunit. Ces options nécessitent `--full-analysis` et `--output-dir`. Les expériences acceptent `--export-all` pour produire l'ensemble des sorties scientifiques.
+PowerShell equivalents:
 
-Chaque analyse exportée possède son propre dossier : `summary.json`, `measurements_<méthode>.csv`, `annotated_<méthode>.avi` et `figures/`. Une expérience ajoute `aligned_<méthode>.csv` lorsque la vérité terrain rigide existe, ainsi que des figures de comparaison par scénario. Les CSV emploient `NA` pour une mesure inconnue ; le JSON emploie `null` et omet les métriques de précision sans vérité terrain. Les figures PNG sont enregistrées à 220 dpi. Les vidéos MJPG sont vérifiées après écriture ; XVID/AVI sert de solution de repli si nécessaire.
+```powershell
+.\.venv\Scripts\python.exe main.py --experiment reference --seed 17 --headless --output-dir outputs/metrics/demo-source
+.\.venv\Scripts\python.exe main.py --video outputs/metrics/demo-source/E01_reference/reference/video.avi --roi 40 40 48 48 --algorithm both --full-analysis --headless --export-all --output-dir outputs/metrics/demo-analysis
+.\.venv\Scripts\python.exe main.py --experiment all --seeds 17 42 123 --headless --output-dir outputs/metrics/demo-multiseed
+```
 
-Les courbes montrent trajectoire, positions, vitesse, direction, distance cumulée et, avec vérité terrain, erreurs de position et EPE globale. Bleu : Lucas–Kanade ; orange : Farnebäck ; noir pointillé : vérité terrain. L'axe vertical des trajectoires suit le repère image (croissant vers le bas). Les trous de suivi restent vides, et la direction indéfinie n'est pas tracée. Les figures scientifiques Matplotlib sont réutilisées dans l'interface.
+Use `--algorithm lucas-kanade` or `--algorithm farneback` to run one method.
+Full CLI analysis and exports are explicit; the GUI presents interactive
+results before optional export. See the French [demonstration guide](docs/demo.md)
+for the step-by-step GUI workflow.
 
-## Organisation
+## Measured multi-seed results
 
-`core/` contient la lecture et l'analyse vidéo, `visualization/` les rendus, `experiments/` le laboratoire et `gui/` l'application PySide6. `data/` reçoit les vidéos sources et `outputs/` les résultats. La méthode et les résultats expérimentaux sont dans `docs/`.
+These are actual synthetic E01 measurements for seeds **17, 42, and 123**.
+Values are mean ± sample standard deviation across three runs. The coverage
+denominator is 21 expected intervals. Runtime includes decoding and analysis;
+it is environment-dependent.
 
-Licence MIT : voir [LICENSE](LICENSE).
+| Method | Mean position error (px) | Position RMSE (px) | Global EPE (px) | Speed MAE (px/s) | Final position error (px) | Coverage | Processing time (s) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Lucas–Kanade | 0.00284 ± 0.00047 | 0.00310 ± 0.00049 | 0.00362 ± 0.00072 | 0.04088 ± 0.01386 | 0.00189 ± 0.00123 | 21/21 | 0.01365 ± 0.00314 |
+| Farnebäck | 0.00512 ± 0.00106 | 0.00579 ± 0.00114 | 0.00626 ± 0.00085 | 0.08946 ± 0.01029 | 0.00547 ± 0.00391 | 21/21 | 0.07147 ± 0.00139 |
+
+At 40 px/image, Farnebäck had **0/21** valid intervals and its EPE is
+unavailable. Under the strong E03 illumination offset, both methods had 0/21.
+Missing results are not reported as zero. These observations apply only to the
+tested synthetic conditions and do not establish general algorithm superiority.
+See the complete French [experimental report](docs/experiments.md) and
+[raw and aggregate CSV tables](docs/seeded_summary.csv).
+
+## Automated tests and CI
+
+Run the full test suite, lint, and dependency check locally:
+
+```bash
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -v
+.venv/bin/python -m ruff check .
+.venv/bin/python -m pip check
+git diff --check
+```
+
+On Windows PowerShell:
+
+```powershell
+$env:QT_QPA_PLATFORM = "offscreen"
+.\.venv\Scripts\python.exe -m pytest -v
+.\.venv\Scripts\python.exe -m ruff check .
+.\.venv\Scripts\python.exe -m pip check
+git diff --check
+```
+
+The latest local regression run passed **99 tests**. GitHub Actions runs the
+same dependency installation, `pip check`, offscreen pytest suite, and Ruff
+check on `ubuntu-latest` and `windows-latest` using Python 3.14. Windows
+compatibility remains unverified until that matrix job succeeds.
+
+## Limitations
+
+- `data/real/` contains no real video, so real-scene validation is pending.
+- No spatial calibration is provided; positions are in pixels and speeds in
+  pixels per second. Accuracy is reported only where ground truth exists.
+- Video writing depends on codecs available in the OpenCV build. Synthetic
+  generation requires MJPG; annotated export also tries XVID as a fallback.
+- The global tracker estimates one object's translation. Deformable objects
+  receive qualitative field observations only.
+- The saved GUI screenshots are Qt offscreen captures. Native desktop review is
+  pending.
+- Synthetic conclusions depend on the rendered texture, scenario parameters,
+  compression, and tested seeds.
+
+## Author and license
+
+Created by **Outhmane BELGASIM** for Project 1 — single-object motion estimation
+in computer vision. The application is distributed under the [MIT License](LICENSE).
+Local Lucide icons are provided under the [ISC license](assets/icons/LICENSE).

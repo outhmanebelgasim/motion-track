@@ -1,47 +1,112 @@
-# Expériences contrôlées — phases 05 et 06
+# Expériences contrôlées
 
-Les trois hypothèses étudiées sont la **rigidité**, les **petits déplacements** et l'**éclairage constant**. Une caméra fixe voit un objet texturé sur un fond uniforme. La graine 17, les paramètres optiques, le codec MJPG et le FPS source de 30 restent fixes dans chaque comparaison ; les paramètres de chaque vidéo et des algorithmes sont enregistrés en JSON. Les données ci-dessous proviennent de l'exécution locale `--experiment all --seed 17` dans `outputs/metrics/phase05_final/`, et ne sont pas des performances générales.
+## Protocole
 
-## Scénarios
+Le générateur, le pipeline et `evaluate_result` ont été exécutés sans modifier
+les paramètres optiques. Les graines déterministes sont **17, 42 et 123**; elles
+fixent la texture synthétique. Chaque condition contient huit images et sept
+intervalles, à 30 i/s, et les mesures sont alignées sur la vérité terrain des
+positions effectivement rendues.
 
-- **E01, référence** : huit images de 128 × 128, objet rigide de 48 × 48 au départ (40, 40), déplacement (3, 2) px/image, éclairage constant. Le centre initial est (64, 64), le centre final théorique (85, 78), et la distance théorique sur sept intervalles est 25,2389 px.
-- **E02, déplacement** : huit images de 384 × 128, même texture et même direction horizontale ; 2, 5, 10, 20 ou 40 px/image. Les dimensions préviennent toute sortie du cadre.
-- **E03, éclairage** : mouvement de référence ; offsets alternés par image `0/0` (constant), `0/+20` (modéré) et `0/+80` (fort). Chaque pixel est transformé par `clip(intensité_initiale + offset, 0, 255)`, y compris le fond ; la saturation à 255 est donc possible.
-- **E04, rigidité** : mouvement de référence, puis déformation sinusoïdale horizontale des lignes de l'objet, limitée à ±3 px. Les deux séquences utilisent une ROI initiale comparable. Aucune erreur de translation rigide n'est calculée pour la variante déformable.
-- **E05, immobilité** : déplacement (0, 0) ; vitesse vraie nulle et direction vraie indéfinie.
-- **E06, vitesse variable** : pas horizontaux rendus de 1, 2, 3, 4, 3, 2, 1 px, soit des vitesses vraies de 30, 60, 90, 120, 90, 60, 30 px/s. `speed_comparison.csv` aligne les trois courbes numériques par indice d'image.
+- **E01 :** vidéo 128 × 128 px; objet rigide 48 × 48 px à (40, 40), pas (3, 2)
+  px/image, fond uniforme et luminosité constante.
+- **E02 :** vidéo 384 × 128 px; pas horizontaux de 2, 5, 10, 20 et 40 px/image,
+  les dimensions évitant une sortie de cadre.
+- **E03 :** mouvement de référence; offsets alternés 0/0, 0/+20 ou 0/+80 par
+  image. Chaque pixel, y compris le fond, est transformé par
+  `clip(intensité + offset, 0, 255)`; la saturation est possible.
+- **E04 :** mouvement de référence; pour la variante déformable, chaque ligne de
+  l'objet reçoit un décalage sinusoïdal horizontal limité à ±3 px.
+- **E05 :** translation nulle; vitesse vraie nulle et direction indéfinie.
+- **E06 :** pas horizontaux de 1, 2, 3, 4, 3, 2, 1 px/image, soit 30, 60, 90,
+  120, 90, 60, 30 px/s.
 
-La vérité terrain CSV décrit chaque position **effectivement rendue** : indice, temps, centre, déplacement, norme, vitesse, direction, distance cumulée et ROI. Les valeurs initiales non définies portent `NA`. Le fichier de comparaison indique également le nombre attendu et valide d'intervalles, la couverture, l'erreur de position, la RMSE, l'EPE globale, l'erreur de vitesse, l'erreur finale et le temps de traitement. Les erreurs numériques sont absentes quand aucun intervalle valide n'est disponible.
+Les définitions et équations sont dans [methodology.md](methodology.md).
 
-## Résultats observés
+La campagne comprend 13 conditions par graine et deux méthodes, soit **78
+analyses**. Les fichiers [`seeded_results.csv`](seeded_results.csv) et
+[`seeded_summary.csv`](seeded_summary.csv) conservent respectivement les 78
+résultats et les 26 agrégats méthode-condition. Chaque moyenne et écart-type
+échantillonnal est calculé sur les graines ayant effectivement produit cette
+métrique; `*_valid_runs` donne `n`. La couverture garde tous les intervalles
+attendus (21 par condition sur trois graines). Les échecs ne sont jamais
+remplacés par une erreur nulle. Les temps incluent décodage et analyse, sans
+export, et dépendent de l'environnement.
 
-EPE moyenne de la translation globale, en pixels ; chaque cellule indique `intervalles valides/7 ; EPE` :
+## Résultats mesurés
 
-| Scénario | Lucas–Kanade | Farnebäck |
-|---|---:|---:|
-| E01 référence | 7/7 ; 0,00445 | 7/7 ; 0,00717 |
-| E02 — 2 px | 7/7 ; 0,00357 | 7/7 ; 0,00889 |
-| E02 — 5 px | 7/7 ; 0,00477 | 7/7 ; 0,00824 |
-| E02 — 10 px | 7/7 ; 0,00361 | 7/7 ; 0,00887 |
-| E02 — 20 px | 7/7 ; 0,00288 | 7/7 ; 0,00296 |
-| E02 — 40 px | 7/7 ; 0,00007 | 0/7 ; NA |
-| E03 constant | 7/7 ; 0,00445 | 7/7 ; 0,00717 |
-| E03 modéré | 7/7 ; 0,01676 | 7/7 ; 0,00715 |
-| E03 fort | 0/7 ; NA | 0/7 ; NA |
-| E04 rigide | 7/7 ; 0,00444 | 7/7 ; 0,00691 |
-| E05 immobile | 7/7 ; 0 | 7/7 ; 0 |
-| E06 vitesse variable | 7/7 ; 0,00401 | 7/7 ; 0,00665 |
+E01, conditions de référence; moyenne ± écart-type sur trois graines :
 
-Pour E01, l'erreur finale mesurée est de 0,00143 px (Lucas–Kanade) et 0,00704 px (Farnebäck). Les erreurs moyennes de vitesse sont respectivement 0,04686 et 0,08026 px/s. Les temps complets observés, décodage inclus et export exclu, sont 0,03376 et 0,07367 s ; ces temps dépendent de la machine et ne sont pas des mesures isolées du noyau optique.
+| Méthode | Erreur position moyenne (px) | RMSE position (px) | EPE globale (px) | MAE vitesse (px/s) | Erreur finale (px) | Couverture | Temps (s) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Lucas–Kanade | 0,00284 ± 0,00047 | 0,00310 ± 0,00049 | 0,00362 ± 0,00072 | 0,04088 ± 0,01386 | 0,00189 ± 0,00123 | 21/21 | 0,01365 ± 0,00314 |
+| Farnebäck | 0,00512 ± 0,00106 | 0,00579 ± 0,00114 | 0,00626 ± 0,00085 | 0,08946 ± 0,01029 | 0,00547 ± 0,00391 | 21/21 | 0,07147 ± 0,00139 |
 
-À 40 px/image, Farnebäck perd le suivi dès le premier intervalle ; son erreur finale et son FPS comparable restent `NA`. Lucas–Kanade reste valide dans **cette** texture et avec ses pyramides : l'expérience ne démontre pas une tolérance universelle aux grands déplacements. Avec l'offset fort alterné, les deux suivis échouent. Sur la première paire forte, le champ dense donnait une translation médiane de (3,011 ; 1,994) px, mais le contrôle d'apparence de Farnebäck l'a rejetée ; des vecteurs numériques seuls ne prouvent donc pas un suivi fiable. À l'arrêt, les déplacements estimés dans cette séquence sont nuls ; une direction issue d'un bruit numérique dans d'autres séquences ne décrirait pas un mouvement réel.
+E02, EPE globale et couverture par déplacement; `NA` signifie qu'aucune graine
+n'a fourni une mesure valide :
 
-En E04 déformable, la vue HSV montre des directions locales non uniformes. Lucas–Kanade termine son suivi, Farnebäck le perd ; ces statuts ne constituent **pas** une comparaison de précision sur un objet déformable. Une translation globale unique ne représente pas la déformation des lignes. Les variations d'éclairage, la compression MJPG, la ROI rectangulaire et une seule graine limitent la portée de ces observations. Aucun algorithme n'est déclaré universellement supérieur.
+| Déplacement (px/image) | Lucas–Kanade : EPE (px) | Couverture | Farnebäck : EPE (px) | Couverture |
+|---:|---:|---:|---:|---:|
+| 2 | 0,00327 ± 0,00068 | 21/21 | 0,00612 ± 0,00294 | 21/21 |
+| 5 | 0,00345 ± 0,00174 | 21/21 | 0,00594 ± 0,00200 | 21/21 |
+| 10 | 0,00326 ± 0,00070 | 21/21 | 0,00612 ± 0,00292 | 21/21 |
+| 20 | 0,00388 ± 0,00183 | 21/21 | 0,00217 ± 0,00143 | 21/21 |
+| 40 | 0,00004 ± 0,00002 | 21/21 | NA | 0/21 |
 
-## Figures et fichiers de la phase 06
+E03, couverture sur trois graines : les deux méthodes suivent 21/21 intervalles
+sous illumination constante et modérée; sous l'offset fort, chacune suit 0/21
+intervalle, donc EPE, RMSE, erreur de position et MAE vitesse restent `NA`.
+Sous offset modéré, l'EPE vaut 0,01107 ± 0,00493 px (Lucas–Kanade) et 0,00629 ±
+0,00082 px (Farnebäck). Cette seule configuration ne permet pas de conclure à
+une supériorité générale.
 
-`--export-all` produit, pour chaque variante, un dossier `analysis_export/` avec figures PNG de trajectoire, positions, vitesse, direction et distance cumulée, CSV par image, résumé JSON et vidéo annotée par méthode. Les séquences rigides y ajoutent trajectoire et vitesse comparées à la vérité terrain, erreur de position et EPE globale, ainsi que CSV alignés. Le dossier `comparison_figures/` de chaque scénario contient les comparaisons propres à E01–E06 : E02 sépare erreur et taux de suivi, E03 montre les échecs d'éclairage, E04 juxtapose les champs HSV et de vecteurs rigide/déformable, E05 illustre l'immobilité, E06 la vitesse variable. Les temps de traitement sont comparés séparément ; ils incluent le décodage et dépendent de la machine.
+Pour E04 rigide, la couverture est 21/21 par méthode et l'EPE vaut 0,00362 ±
+0,00071 px (Lucas–Kanade) et 0,00615 ± 0,00081 px (Farnebäck). Pour E05, les
+deux méthodes couvrent 21/21 intervalles et toutes les erreurs mesurées sont
+nulle dans cette séquence immobile. Pour E06, la couverture est 21/21; l'EPE
+vaut 0,00298 ± 0,00141 px et la MAE vitesse 0,04831 ± 0,03407 px/s pour
+Lucas–Kanade, contre 0,00492 ± 0,00150 px et 0,09051 ± 0,03040 px/s pour
+Farnebäck.
 
-Les courbes d'erreur conservent les lacunes de suivi, sans transformer `NA` en zéro. La couverture valide accompagne les résultats quantitatifs. Les figures E04 ne donnent aucune métrique de précision rigide au cas déformable. Les résultats chiffrés ci-dessus proviennent uniquement de l'exécution de phase 05 indiquée ; les exports de phase 06 doivent être interprétés selon leur propre `comparison_summary.csv`.
+Les deux figures agrégées montrent l'effet du déplacement et les échecs sous
+illumination. La trajectoire E01 est comparée à la vérité terrain; E04 montre
+uniquement des champs de mouvement qualitatifs.
 
-L'exécution locale de phase 06 dans `outputs/metrics/phase06_release/`, avec graine 17, a confirmé, pour E01, 7/7 intervalles valides par méthode et une EPE globale moyenne de 0,00445 px (Lucas–Kanade) contre 0,00717 px (Farnebäck). Pour E02 à 40 px/image, Farnebäck a fourni 0/7 mesure valide ; pour E03 fort, les deux méthodes ont fourni 0/7. Ces `NA` figurent dans les CSV et laissent les erreurs absentes des graphiques. Les durées mesurées varient selon l'exécution et sont conservées dans `comparison_summary.csv` plutôt que généralisées.
+![Trajectoire E01 et vérité terrain](figures/trajectoire-e01-reference.png)
+
+![EPE selon le déplacement](figures/e02-erreur-deplacement.png)
+
+![Couverture selon l'illumination](figures/e03-couverture-illumination.png)
+
+![Champs qualitatifs E04](figures/e04-champs-qualitatifs.png)
+
+## Interprétation et limites
+
+- **Petits déplacements :** les deux méthodes couvrent les niveaux 2–20
+  px/image dans ces vidéos. À 40 px/image, Lucas–Kanade reste valide et
+  Farnebäck échoue. Ce résultat dépend de la texture, des pyramides et du
+  protocole, il n'établit pas une tolérance universelle.
+- **Illumination constante :** la référence et l'offset modéré sont suivis sur
+  les 21 intervalles. L'offset fort provoque un échec complet des deux méthodes;
+  aucune erreur n'est attribuée à ces intervalles absents.
+- **Rigidité :** la variante rigide permet la comparaison quantitative. Pour la
+  cible déformable, le champ HSV présente des orientations locales non
+  uniformes; aucun score de translation ou couverture de précision n'est
+  produit. Il s'agit d'une observation qualitative seulement.
+
+Les résultats proviennent d'objets synthétiques MJPG, d'une texture par graine,
+d'un petit nombre de répétitions et d'une caméra fixe simulée. Le temps inclut
+le décodage et varie avec la charge de la machine. Aucune supériorité générale
+n'est revendiquée. Une validation sur vidéo réelle est en attente d'enregistrements
+avec une cible unique; sans vérité terrain, elle ne fournira pas d'erreur de
+précision.
+
+Reproduire la campagne complète, sans activer l'export détaillé :
+
+```bash
+.venv/bin/python main.py --experiment all --seeds 17 42 123 --headless --output-dir outputs/metrics/phase08-three-seeds
+```
+
+La commande écrit les mesures et la synthèse dans le dossier choisi, ainsi que
+deux figures représentatives. `--export-all` reste disponible explicitement
+pour les sorties complètes par variante.

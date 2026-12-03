@@ -6,7 +6,7 @@ from pathlib import Path
 
 import cv2
 
-from config import HSV_MAGNITUDE_SCALE
+from config import APP_VERSION, HSV_MAGNITUDE_SCALE
 from core.motion_analysis import AnalysisResult
 from core.optical_flow import (
     TranslationResult,
@@ -28,7 +28,11 @@ from core.video import (
     to_grayscale,
     validate_roi,
 )
-from experiments.evaluation import SCENARIO_IDS, run_experiments
+from experiments.evaluation import (
+    SCENARIO_IDS,
+    run_experiments,
+    run_repeated_experiments,
+)
 from visualization.exports import export_analysis
 from visualization.overlays import (
     dense_flow_hsv,
@@ -85,6 +89,11 @@ def _report_analysis(result: AnalysisResult) -> None:
 def main(argv: list[str] | None = None) -> int:
     """Inspect the first video frame and select one object."""
     parser = argparse.ArgumentParser(description="MotionTrack — démonstration vidéo")
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"MotionTrack {APP_VERSION}",
+    )
     parser.add_argument("--video", help="Chemin d'une vidéo locale")
     parser.add_argument(
         "--gui", action="store_true", help="Ouvrir l'application de bureau PySide6"
@@ -117,7 +126,13 @@ def main(argv: list[str] | None = None) -> int:
         choices=(*SCENARIO_IDS, "all"),
         help="Exécuter un scénario scientifique reproductible",
     )
-    parser.add_argument("--seed", type=int, default=17, help="Graine synthétique")
+    parser.add_argument("--seed", type=int, help="Graine synthétique (défaut : 17)")
+    parser.add_argument(
+        "--seeds",
+        nargs="+",
+        type=int,
+        help="Répéter tous les scénarios pour plusieurs graines distinctes",
+    )
     parser.add_argument(
         "--export-figures", action="store_true", help="Exporter les figures"
     )
@@ -144,13 +159,25 @@ def main(argv: list[str] | None = None) -> int:
         )
     )
     if args.gui:
-        if args.video or args.experiment or args.headless or export_requested:
+        if (
+            args.video
+            or args.experiment
+            or args.headless
+            or args.seeds
+            or export_requested
+        ):
             parser.error("--gui ne peut pas être combiné aux commandes CLI.")
         from gui.window import launch_gui
 
         return launch_gui()
     if args.experiment:
-        if args.video or args.roi or args.algorithm or args.full_analysis:
+        if (
+            args.video
+            or args.roi
+            or args.algorithm
+            or args.full_analysis
+            or (args.seeds and args.seed is not None)
+        ):
             parser.error("--experiment ne peut pas être combiné aux options vidéo.")
         destination = args.output_dir or Path("outputs/metrics/experiments")
         if export_requested and not args.export_all:
@@ -158,8 +185,42 @@ def main(argv: list[str] | None = None) -> int:
                 "Les expériences utilisent --export-all pour l'export complet."
             )
         try:
+            if args.seeds:
+                if args.experiment != "all":
+                    parser.error("--seeds nécessite --experiment all.")
+                summary = run_repeated_experiments(
+                    destination, args.seeds, full_export=args.export_all
+                )
+                for row in summary:
+                    label = (
+                        f"{row['experiment_id']}/{row['variant']} — "
+                        f"{row['algorithm']}"
+                    )
+                    if row["qualitative_only"]:
+                        print(f"{label} : observation qualitative uniquement")
+                        continue
+                    epe = row["mean_endpoint_error_mean"]
+                    spread = row["mean_endpoint_error_sample_sd"]
+                    error_text = "NA" if epe is None else f"{epe:.4f}"
+                    if spread is not None:
+                        error_text += f" ± {spread:.4f}"
+                    coverage = row["valid_measurement_coverage"]
+                    coverage_text = (
+                        f"{100 * coverage:.1f} %"
+                        if coverage is not None
+                        else "indisponible"
+                    )
+                    print(
+                        f"{label} : EPE {error_text} px, couverture "
+                        f"{coverage_text}"
+                    )
+                print(f"Synthèse multi-graines enregistrée : {destination}")
+                return 0
             rows = run_experiments(
-                args.experiment, destination, args.seed, full_export=args.export_all
+                args.experiment,
+                destination,
+                args.seed if args.seed is not None else 17,
+                full_export=args.export_all,
             )
         except (ValueError, FileExistsError, OSError, VideoError) as exc:
             parser.error(str(exc))
@@ -174,6 +235,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{label} : suivi {rate:.1f} %, EPE {error_text} px")
         print(f"Résultats enregistrés : {destination}")
         return 0
+    if args.seeds:
+        parser.error("--seeds nécessite --experiment all.")
     if not args.video:
         parser.print_help()
         return 0

@@ -21,6 +21,8 @@ from visualization.plots import (
     plot_position_error,
     plot_positions,
     plot_processing_time,
+    plot_repeated_displacement_error,
+    plot_repeated_illumination_coverage,
     plot_rigidity_fields,
     plot_speed,
     plot_tracking_success,
@@ -156,6 +158,50 @@ def test_stationary_direction_remains_unavailable(tmp_path: Path) -> None:
     figure = plot_direction(results)
     assert len(figure.axes[0].collections) == 0
     plt.close(figure)
+
+
+def test_repeated_experiment_figures_keep_failed_conditions_unavailable() -> None:
+    summary_rows = []
+    for variant, magnitude in (("d02", 2), ("d40", 40)):
+        for algorithm in ("lucas-kanade", "farneback"):
+            failed = variant == "d40" and algorithm == "farneback"
+            summary_rows.append(
+                {
+                    "experiment_id": "E02_displacement",
+                    "variant": variant,
+                    "algorithm": algorithm,
+                    "mean_endpoint_error_mean": None if failed else 0.01 * magnitude,
+                    "mean_endpoint_error_sample_sd": None if failed else 0.001,
+                    "valid_measurement_coverage": 0.0 if failed else 1.0,
+                }
+            )
+    for variant, coverage in (
+        ("constant", 1.0),
+        ("moderate", 1.0),
+        ("strong", 0.0),
+    ):
+        for algorithm in ("lucas-kanade", "farneback"):
+            summary_rows.append(
+                {
+                    "experiment_id": "E03_illumination",
+                    "variant": variant,
+                    "algorithm": algorithm,
+                    "valid_measurement_coverage": coverage,
+                }
+            )
+
+    displacement = plot_repeated_displacement_error(summary_rows)
+    farneback = next(
+        line for line in displacement.axes[0].lines if line.get_label() == "Farnebäck"
+    )
+    assert np.isnan(farneback.get_ydata()[-1])
+    assert any(text.get_text() == "Échec" for text in displacement.axes[0].texts)
+
+    illumination = plot_repeated_illumination_coverage(summary_rows)
+    bars = illumination.axes[0].patches
+    assert [bar.get_height() for bar in bars] == [100, 100, 0, 100, 100, 0]
+    displacement.clear()
+    illumination.clear()
 
 
 def test_analysis_overlay_labels_fit_original_frame(

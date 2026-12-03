@@ -11,7 +11,12 @@ import pytest
 from core.motion_analysis import AnalysisResult, MotionMeasurement
 from core.pipeline import analyze_video
 from core.video import ROI, VideoMetadata
-from experiments.evaluation import evaluate_result, run_experiments
+from experiments.evaluation import (
+    evaluate_result,
+    run_experiments,
+    run_repeated_experiments,
+    summarize_repeated_results,
+)
 from experiments.generator import SyntheticConfig, build_ground_truth, generate_video
 from main import main
 
@@ -148,6 +153,31 @@ def test_reference_runner_and_cli_outputs(tmp_path: Path) -> None:
     assert (scenario / "reference" / "figures" / "dense_hsv.png").exists()
     with pytest.raises(FileExistsError):
         run_experiments("reference", root, seed=17)
+    quiet_root = tmp_path / "quiet"
+    quiet_rows = run_experiments(
+        "reference", quiet_root, seed=17, save_visualizations=False
+    )
+    assert len(quiet_rows) == 2
+    assert not list(quiet_root.rglob("*.png"))
+    full_rows = run_experiments(
+        "reference", tmp_path / "full-export", seed=17, full_export=True
+    )
+    assert len(full_rows) == 2
+    assert (
+        tmp_path
+        / "full-export"
+        / "E01_reference"
+        / "reference"
+        / "analysis_export"
+        / "annotated_lucas_kanade.avi"
+    ).is_file()
+    assert (
+        tmp_path
+        / "full-export"
+        / "E01_reference"
+        / "comparison_figures"
+        / "processing_time.png"
+    ).is_file()
     assert (
         main(
             [
@@ -160,3 +190,106 @@ def test_reference_runner_and_cli_outputs(tmp_path: Path) -> None:
         )
         == 0
     )
+
+
+def test_repeated_summary_keeps_failed_samples_unavailable() -> None:
+    template = {
+        "experiment_id": "E01_reference",
+        "variant": "reference",
+        "algorithm": "lucas-kanade",
+        "qualitative_only": False,
+        "expected_intervals": 3,
+        "mean_position_error": 0.1,
+        "position_rmse": 0.2,
+        "mean_endpoint_error": 0.3,
+        "speed_mae": 1.0,
+        "final_position_error": 0.4,
+        "processing_time": 0.1,
+        "valid_measurements": 3,
+        "failed_measurements": 0,
+        "speed_valid_measurements": 3,
+        "analysis_status": "completed",
+    }
+    rows = [
+        {"seed": 17, **template},
+        {
+            **template,
+            "seed": 42,
+            "mean_position_error": 0.2,
+            "position_rmse": 0.3,
+            "mean_endpoint_error": None,
+            "speed_mae": None,
+            "final_position_error": None,
+            "processing_time": 0.2,
+            "valid_measurements": 2,
+            "failed_measurements": 1,
+            "speed_valid_measurements": 2,
+            "analysis_status": "tracking_lost",
+        },
+        {
+            **template,
+            "seed": 123,
+            "mean_position_error": None,
+            "position_rmse": None,
+            "mean_endpoint_error": None,
+            "speed_mae": None,
+            "final_position_error": None,
+            "processing_time": 0.3,
+            "valid_measurements": 0,
+            "failed_measurements": 3,
+            "speed_valid_measurements": 0,
+            "analysis_status": "tracking_lost",
+        },
+    ]
+
+    [summary] = summarize_repeated_results(rows)
+    assert summary["valid_measurement_coverage"] == pytest.approx(5 / 9)
+    assert summary["speed_coverage"] == pytest.approx(5 / 9)
+    assert summary["mean_position_error_mean"] == pytest.approx(0.15)
+    assert summary["mean_position_error_sample_sd"] == pytest.approx(
+        math.sqrt(0.005)
+    )
+    assert summary["mean_endpoint_error_mean"] == pytest.approx(0.3)
+    assert summary["mean_endpoint_error_valid_runs"] == 1
+    assert summary["final_position_error_mean"] == pytest.approx(0.4)
+    assert summary["final_position_error_valid_runs"] == 1
+    assert summary["processing_time_mean"] == pytest.approx(0.2)
+    assert summary["processing_time_sample_sd"] == pytest.approx(0.1)
+
+
+def test_repeated_summary_keeps_deformation_qualitative() -> None:
+    rows = [
+        {
+            "seed": seed,
+            "experiment_id": "E04_rigidity",
+            "variant": "deformable",
+            "algorithm": "farneback",
+            "qualitative_only": True,
+            "analysis_status": status,
+            "processing_time": elapsed,
+            "mean_endpoint_error": None,
+        }
+        for seed, status, elapsed in (
+            (17, "completed", 0.1),
+            (42, "tracking_lost", 0.2),
+        )
+    ]
+
+    [summary] = summarize_repeated_results(rows)
+    assert summary["valid_measurement_coverage"] is None
+    assert summary["mean_endpoint_error_mean"] is None
+    assert summary["mean_endpoint_error_valid_runs"] == 0
+    assert summary["processing_time_mean"] == pytest.approx(0.15)
+    assert summary["analysis_statuses"] == "completed;tracking_lost"
+
+
+def test_repeated_runner_validates_seeds_and_protects_existing_outputs(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ValueError, match="unique"):
+        run_repeated_experiments(tmp_path / "duplicate", (17, 17))
+
+    existing = tmp_path / "existing"
+    (existing / "seed-17").mkdir(parents=True)
+    with pytest.raises(FileExistsError):
+        run_repeated_experiments(existing, (17,))
